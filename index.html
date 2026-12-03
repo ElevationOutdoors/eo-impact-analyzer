@@ -66,13 +66,22 @@
   </div>
 
   <script>
-    // ── Change the password here ──────────────────────────────────────
-    var ACCESS_PASSWORD = "EOimpact2025";
-    // ─────────────────────────────────────────────────────────────────
+    // ── Access password ────────────────────────────────────────────────
+    // Only a fingerprint (SHA-256 hash) of the password is stored here, so the password
+    // itself can't be read from this file. To change it, open
+    // https://emn178.github.io/online-tools/sha256.html (or any SHA-256 tool), type the new password,
+    // and paste the result between the quotes below.
+    var ACCESS_PASSWORD_HASH = "e11ebf7186e0de171499cab4069592d32601dec57c70a066ae2d48bd48567d60";
 
-    function checkPassword() {
+    async function sha256(text) {
+      var data = new TextEncoder().encode(text);
+      var buf = await crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(buf)).map(function(b) { return b.toString(16).padStart(2, "0"); }).join("");
+    }
+
+    async function checkPassword() {
       var entered = document.getElementById("pw-input").value;
-      if (entered === ACCESS_PASSWORD) {
+      if ((await sha256(entered)) === ACCESS_PASSWORD_HASH) {
         document.getElementById("pw-gate").style.display = "none";
         document.getElementById("root").style.display = "block";
       } else {
@@ -199,7 +208,7 @@
           "work towards specific goals":"selfConfidence","confident in my ability to learn":"selfConfidence",
           "feel like I can do anything":"selfConfidence","can control my emotions":"perseverance",
           "like and accept myself":"grit","can take guidance and make my own":"direction",
-          "when i focus, i can finish":"selfConfidence","focus, i can finish":"direction",
+          "focus, i can finish":"direction",
           "know how to follow instruction":"direction","set backs don't discourage":"grit",
           "not in a rush":"patience","remain calm":"perseverance","remain grounded":"perseverance",
           "think through solutions calmly":"perseverance","consider myself a patient":"patience",
@@ -209,7 +218,7 @@
           "work toward specific goals":"selfConfidence","confident in my ability to learn":"selfConfidence",
           "feel like I can do anything":"selfConfidence","can control my emotions":"perseverance",
           "like and accept myself":"grit","can take guidance and make my own":"direction",
-          "when i focus, i can finish":"selfConfidence","focus, i can finish":"direction",
+          "focus, i can finish":"direction",
           "know how to follow instruction":"direction","set backs don't discourage":"grit",
           "not in a rush":"patience","remain grounded":"perseverance",
           "think through solutions calmly":"perseverance","consider myself a patient":"patience",
@@ -227,7 +236,7 @@
           "doesn't go my way, i don't get discouraged":"grit","take my time to figure out":"patience",
           "know how to follow instruction":"direction","feel like i can do anything":"selfConfidence",
           "focus, i can finish":"selfConfidence","worked through failure":"copingFailure",
-          "challenge myself while still":"safeRisk","work towards specific goals":"direction",
+          "challenge myself while still":"safeRisk","specific goals":"direction",
         },
         postStatements: {
           "can follow through on something i start":"commitment","take instruction and apply":"direction",
@@ -239,34 +248,26 @@
           "doesn't go my way, i don't get discouraged":"grit","take my time to figure out":"patience",
           "know how to follow instruction":"direction","feel like i can do anything":"selfConfidence",
           "focus, i can finish":"selfConfidence","worked through failure":"copingFailure",
-          "challenge myself while still":"safeRisk",
+          "challenge myself while still":"safeRisk","specific goals":"direction",
         },
       },
       gag: {
+        // Live Get a Grip pre AND post surveys ask the same statements (checked against Jotform, Dec 2026).
+        // Domains follow the Evaluation Plan's Get a Grip pre-survey column.
         preStatements: {
-          "take instruction and apply":"direction","generally feels good about":"selfEsteem",
-          "confident that i know what a safe":"safeRisk","don't worry if something doesn't":"copingFailure",
-          "feel like i am a patient":"patience","can take guidance and make my own":"direction",
-          "finish whatever i begin":"grit","manage my feelings if things":"copingFailure",
-          "understand what it means to balance":"safeRisk","not in a rush to get things done":"patience",
-          "doesn't go my way, i don't get discouraged":"grit","take my time to figure out":"patience",
-          "know how to follow instruction":"direction","feel like i can do anything":"selfConfidence",
-          "focus, i can finish":"selfConfidence","when i focus, i can finish":"selfConfidence",
-          "worked through failure":"copingFailure","challenge myself while still":"safeRisk",
-          "work towards specific goals":"direction","break it down into smaller":"learningSteps",
-          "new situations overwhelm":"learningSteps","confident in my ability to learn":"selfConfidence",
+          "express themselves clearly":"communication","strong leader":"communication",
+          "change my opinions easily":"communication","get other people to understand":"communication",
+          "get other people to see":"communication","consider myself to be a team player":"communication",
+          "communicate well with people":"communication",
+          "someone others can trust":"trust","people in my life that i can turn":"trust",
+          "consider myself to be a trustworthy":"trust",
+          "learn new skills easily":"selfConfidence","feel like i can do anything":"selfConfidence",
+          "confident in my ability to learn":"selfConfidence","specific goals":"selfConfidence",
+          "generally feels good about":"selfEsteem",
+          "doesn't go my way, i don't get discouraged":"grit","manage my feelings if things":"grit",
+          "break it down into smaller":"learningSteps","new situations overwhelm":"learningSteps",
         },
-        postStatements: {
-          "can express themselves clearly":"communication","strong leader":"communication",
-          "can learn new skills easily":"selfConfidence","generally feels good about":"selfEsteem",
-          "someone others can trust":"trust","doesn't go my way, i don't get discouraged":"grit",
-          "get other people to understand":"communication","consider myself to be a team player":"communication",
-          "people in my life that i can turn":"trust","communicate well with people":"communication",
-          "would consider myself to be a trustworthy":"trust","feel like i can do anything":"selfConfidence",
-          "break it down into smaller":"learningSteps","manage my feelings if things":"copingFailure",
-          "new situations overwhelm":"learningSteps","confident in my ability to learn":"selfConfidence",
-          "work toward specific goals":"selfConfidence",
-        },
+        postStatements: {},
       },
       tah: {
         preStatements: {
@@ -364,6 +365,7 @@
     };
     PROGRAM_MAPS.rtr.preStatements  = PROGRAM_MAPS.lts.preStatements;
     PROGRAM_MAPS.rtr.postStatements = PROGRAM_MAPS.lts.postStatements;
+    PROGRAM_MAPS.gag.postStatements = PROGRAM_MAPS.gag.preStatements;
 
     // ── PROGRAM REGISTRY ──────────────────────────────────────────────
     const PROGRAMS = {
@@ -383,9 +385,15 @@
     const fmt = (v) => v!=null?Number(v).toFixed(2):null;
     const fmtR = (v) => v!=null?Number(v).toFixed(1):null;
     const pctGain = (pre,post) => (pre!=null&&pre>0&&post!=null) ? Math.round(((post-pre)/pre)*100) : null;
-    const relMap = {"We are acquaintances":1,"We are friendly":2,"We are close":3,"We are very close":4,"We are very close, like best friends":4};
-    const relScore = (v) => relMap[v]||0;
-    const relLabel = (v) => v>=3.5?"Very close":v>=2.5?"Close":v>=1.5?"Friendly":"Acquaintances";
+    // 1–4 scale covering every option on the live forms (incl. Jotform typo "aquaintances")
+    const relMap = {
+      "we are not close at all":1,
+      "we know each other":2,"we are acquaintances":2,"we are aquaintances":2,
+      "we are friendly":3,"we are close":3,
+      "we are very close":4,"we are very close, like best friends":4,
+    };
+    const relScore = (v) => relMap[String(v||"").replace(/\u00a0/g," ").trim().toLowerCase()]||0;
+    const relLabel = (v) => v>=3.5?"Very close":v>=2.5?"Friendly":v>=1.5?"Acquaintances":"Not close";
 
     const textScoreMap = {
       "very much like me":7, "mostly like me":6, "like me":5, "somewhat like me":4,
@@ -405,6 +413,10 @@
       return null;
     }
 
+    // Negatively worded statements: agreeing is the less positive answer, so flip the 1–7 slider
+    const REVERSED_STATEMENTS = ["new situations overwhelm"];
+    const isReversed = (rowLabel) => REVERSED_STATEMENTS.some(f=>rowLabel.toLowerCase().includes(f));
+
     function extractDomains(answers, stmtMap) {
       const buckets = {};
       for (const [,qval] of Object.entries(answers||{})) {
@@ -414,6 +426,7 @@
           const domain = matchDomain(rowLabel, stmtMap);
           let num = parseFloat(score);
           if (isNaN(num)) num = textToScore(score);
+          if (!isNaN(num) && num > 0 && isReversed(rowLabel)) num = 8 - num;
           if (domain && !isNaN(num) && num > 0) {
             if (!buckets[domain]) buckets[domain] = [];
             buckets[domain].push(num);
@@ -472,6 +485,83 @@
       return null;
     }
 
+    // ── PARTICIPANT MATCHING (birthdate + initials, per Evaluation Plan identifiers) ──
+    function participantKey(sub) {
+      let birth = "", initials = "";
+      for (const [qid, qval] of Object.entries(sub?.submission_answers||{})) {
+        const label = [(qval)?.text, (qval)?.name, qid].filter(Boolean).join(" ").toLowerCase();
+        const ans = (qval)?.answer ?? qval;
+        if (!birth && label.includes("birthdate")) {
+          if (ans && typeof ans === "object" && ans.year) birth = `${ans.year}${String(ans.month).padStart(2,"0")}${String(ans.day).padStart(2,"0")}`;
+          else if (ans && typeof ans === "object" && ans.datetime) birth = String(ans.datetime).slice(0,10).replace(/\D/g,"");
+          else if (typeof ans === "string" && ans.trim()) {
+            const iso = ans.match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+            const d = iso ? null : new Date(ans);
+            if (iso) birth = iso[1]+iso[2].padStart(2,"0")+iso[3].padStart(2,"0");
+            else if (d && !isNaN(d.getTime())) birth = d.toISOString().slice(0,10).replace(/\D/g,"");
+          }
+        }
+        if (!initials && label.includes("initials") && typeof ans === "string") initials = ans.toUpperCase().replace(/[^A-Z]/g,"");
+      }
+      return birth && initials ? `${birth}|${initials}` : null;
+    }
+
+    // ── CSV IMPORT (Jotform export) ─────────────────────────────────────
+    function parseCSVText(text) {
+      const rows = []; let row = []; let cell = ""; let q = false;
+      const t = text.replace(/^\uFEFF/, "");
+      for (let i = 0; i < t.length; i++) {
+        const ch = t[i];
+        if (q) {
+          if (ch === '"' && t[i+1] === '"') { cell += '"'; i++; }
+          else if (ch === '"') q = false;
+          else cell += ch;
+        } else if (ch === '"') q = true;
+        else if (ch === ",") { row.push(cell); cell = ""; }
+        else if (ch === "\n" || ch === "\r") {
+          if (ch === "\r" && t[i+1] === "\n") i++;
+          row.push(cell); cell = ""; if (row.some(c=>c.trim())) rows.push(row); row = [];
+        } else cell += ch;
+      }
+      row.push(cell); if (row.some(c=>c.trim())) rows.push(row);
+      return rows;
+    }
+
+    // A matrix cell exported as "Row label: value" lines becomes {row label: value}
+    function cellToAnswer(v) {
+      const lines = v.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+      if (lines.length < 2) return v;
+      const obj = {};
+      for (const l of lines) {
+        const k = l.lastIndexOf(":");
+        if (k <= 0) return v;
+        obj[l.slice(0,k).trim()] = l.slice(k+1).trim();
+      }
+      return obj;
+    }
+
+    function csvToSubmissions(text) {
+      const rows = parseCSVText(text);
+      if (rows.length < 2) return [];
+      const headers = rows[0].map(h=>h.trim());
+      return rows.slice(1).map(vals => {
+        const submission_answers = {};
+        headers.forEach((h, i) => {
+          const v = (vals[i] ?? "").trim();
+          const split = h.split(" >> ");
+          if (split.length === 2) {                       // matrix exported one column per row
+            const [qName, rowLabel] = split;
+            if (!submission_answers[qName]) submission_answers[qName] = { name:qName, answer:{} };
+            if (v) submission_answers[qName].answer[rowLabel] = v;
+          } else {
+            submission_answers[h] = { name:h, answer: cellToAnswer(v) };
+          }
+        });
+        const get = (k) => submission_answers[k]?.answer;
+        return { subtitle: get("Submission Date")||get("Submit Date")||get("Date")||get("submit_date")||"", submission_answers };
+      });
+    }
+
     function aggregateYear(preSubs, postSubs, year, progKey) {
       const stmtMap = PROGRAM_MAPS[progKey] || PROGRAM_MAPS.lts;
       const pre = preSubs.map(s => {
@@ -481,7 +571,7 @@
         const allAns = Object.values(a).map(v=>Array.isArray(v?.answer)?v.answer[0]:v?.answer||"");
         const wouldWithout = allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("no, i don't think"))?1:allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("not sure"))?0.5:0;
         const hadBefore = allAns.some(v=>typeof v==="string"&&v==="Yes")?1:0;
-        return { ...domains, ...rel, wouldWithout, hadBefore };
+        return { ...domains, ...rel, wouldWithout, hadBefore, _pid: participantKey(s) };
       });
       const post = postSubs.map(s => {
         const a = s.submission_answers||{};
@@ -530,27 +620,40 @@
             if (typeof qval?.answer==="string"&&qval.answer.toUpperCase()==="YES") { quoteConsent=true; break; }
           }
         }
-        return { ...domains, ...rel, madeFriend, belonging, overallRating, feltUnsafe, leaderUnsafe, quote, quoteConsent };
+        return { ...domains, ...rel, madeFriend, belonging, overallRating, feltUnsafe, leaderUnsafe, quote, quoteConsent, _pid: participantKey(s) };
       });
       const allDomains = new Set([
         ...pre.flatMap(r=>Object.keys(r).filter(k=>DOMAIN_META[k])),
         ...post.flatMap(r=>Object.keys(r).filter(k=>DOMAIN_META[k])),
       ]);
       const domainScores = {};
+      // Outcome scores compare the same youth before and after (matched on birthdate + initials).
+      // If fewer than MIN_MATCHED youth can be matched, fall back to comparing all pre vs all post responses.
+      const MIN_MATCHED = 5;
+      const preById = {}, postById = {};
+      pre.forEach(r=>{ if (r._pid) preById[r._pid] = r; });
+      post.forEach(r=>{ if (r._pid) postById[r._pid] = r; });
+      const matchedIds = Object.keys(preById).filter(id=>postById[id]);
+      const useMatched = matchedIds.length >= MIN_MATCHED;
       allDomains.forEach(k=>{
-        const preVals  = pre.map(r=>r[k]).filter(v=>v!=null);
-        const postVals = post.map(r=>r[k]).filter(v=>v!=null);
+        const preVals  = (useMatched ? matchedIds.map(id=>preById[id])  : pre ).map(r=>r[k]).filter(v=>v!=null);
+        const postVals = (useMatched ? matchedIds.map(id=>postById[id]) : post).map(r=>r[k]).filter(v=>v!=null);
         const preAvg   = avg(preVals);
         const postAvg  = avg(postVals);
-        // % of post respondents who scored above the pre-survey average
-        // (best proxy for "% who improved" when pre/post are unmatched surveys)
-        const pctImproved = preAvg!=null && postVals.length>0
-          ? pct(postVals.filter(v=>v>preAvg).length, postVals.length)
-          : null;
+        let pctImproved = null;
+        if (useMatched) {
+          // % of matched youth whose own score went up
+          const both = matchedIds.filter(id=>preById[id][k]!=null&&postById[id][k]!=null);
+          pctImproved = both.length ? pct(both.filter(id=>postById[id][k]>preById[id][k]).length, both.length) : null;
+        } else if (preAvg!=null && postVals.length>0) {
+          // unmatched proxy: % of post respondents who scored above the pre-survey average
+          pctImproved = pct(postVals.filter(v=>v>preAvg).length, postVals.length);
+        }
         domainScores[k] = { pre: preAvg, post: postAvg, pctImproved };
       });
       return {
         year, nPre:preSubs.length, nPost:postSubs.length, domainScores,
+        nMatched: matchedIds.length, matchBasis: useMatched ? "matched" : "group",
         preRelPeer:    avg(pre.map(r=>r.relPeer).filter(Boolean)),
         postRelPeer:   avg(post.map(r=>r.relPeer).filter(Boolean)),
         preRelAdult:   avg(pre.map(r=>r.relAdult).filter(Boolean)),
@@ -853,18 +956,7 @@
       }
 
       // ── CSV PARSING ───────────────────────────────────────────────
-      function parseCSV(text) {
-        const lines = text.trim().split("\n");
-        const headers = lines[0].split(",").map(h=>h.replace(/"/g,"").trim());
-        return lines.slice(1).filter(l=>l.trim()).map(line=>{
-          const vals = line.split(",").map(v=>v.replace(/"/g,"").trim());
-          // Normalize into {answer, name} objects so aggregateYear can read them
-          const submission_answers = {};
-          headers.forEach((h,i)=>{ submission_answers[h]={answer:vals[i]||"",name:h}; });
-          const dt = submission_answers["Submit Date"]?.answer||submission_answers["Date"]?.answer||submission_answers["submit_date"]?.answer||"2024-01-01";
-          return { subtitle: dt, submission_answers };
-        });
-      }
+      const parseCSV = (text) => csvToSubmissions(text);
 
       // ── SCREENS ───────────────────────────────────────────────────
 
@@ -1236,7 +1328,7 @@
 
           {tab==="📊 Overview"&&(
             <>
-              <Sec title={`${progLabel} — ${selYear} (pre n=${yr.nPre||"—"}, post n=${yr.nPost||"—"})`}>
+              <Sec title={`${progLabel} — ${selYear} (pre n=${yr.nPre||"—"}, post n=${yr.nPost||"—"}${yr.matchBasis==="matched"?`, ${yr.nMatched} matched youth`:", unmatched groups"})`}>
                 <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
                   <Card label="Avg Program Rating"    value={yr.avgRating?`${fmtR(yr.avgRating)}/10`:"—"} accent={C.G}/>
                   <Card label="Made New Friends"       value={yr.madeFriendPct!=null?`${yr.madeFriendPct}%`:"—"} accent={C.T}/>
@@ -1435,7 +1527,7 @@
           {tab==="📄 Funder Summary"&&(
             <Sec title={`Funder-Ready Narrative — ${PROGRAMS[program]?.label} · ${selYear}`}>
               <div style={{background:C.LIGHT,borderRadius:12,padding:20,fontSize:13,lineHeight:1.9,color:"#333"}}>
-                <p><strong>Program:</strong> {PROGRAMS[program]?.label} — Elevation Outdoors &nbsp;|&nbsp; <strong>Year:</strong> {selYear} &nbsp;|&nbsp; <strong>Participants:</strong> {yr.nPre} pre · {yr.nPost} post</p>
+                <p><strong>Program:</strong> {PROGRAMS[program]?.label} — Elevation Outdoors &nbsp;|&nbsp; <strong>Year:</strong> {selYear} &nbsp;|&nbsp; <strong>Participants:</strong> {yr.nPre} pre · {yr.nPost} post{yr.matchBasis==="matched"?` · outcome scores based on ${yr.nMatched} youth who completed both surveys`:""}</p>
                 <hr style={{border:"none",borderTop:"1px solid #cde",margin:"10px 0"}}/>
                 {activeDomains.length>0&&(
                   <p><strong>1. Personal Development:</strong> Across {activeDomains.length} outcome domains,{" "}
