@@ -67,15 +67,6 @@ If you need to make changes (e.g., add a new program, update the password, or ch
 3. Click on `Index.html` → click the pencil (Edit) icon → paste updated content → click **Commit changes**
 4. GitHub Pages will update the live site within 1–2 minutes
 
-### Changing the Password
-
-Open `Index.html` and find this line near the top:
-
-```javascript
-var ACCESS_PASSWORD = "EOimpact2025";
-```
-
-Replace `EOimpact2025` with your new password and commit the change.
 
 ---
 
