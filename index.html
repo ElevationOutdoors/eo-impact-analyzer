@@ -228,7 +228,7 @@
       ltr: {
         preStatements: {
           "can follow through on something i start":"commitment","take instruction and apply":"direction",
-          "generally feels good about":"selfEsteem","tell the difference between a safe risk":"safeRisk",
+          "generally feels good about":"selfEsteem","tell the difference between a safe risk":"safeRisk","know what a safe risk":"safeRisk",
           "don't worry if something doesn't work out":"copingFailure","feel like i am a patient":"patience",
           "can take guidance and make my own":"direction","finish whatever i begin":"grit",
           "handle my feelings if things":"copingFailure","can handle my feelings":"copingFailure",
@@ -240,7 +240,7 @@
         },
         postStatements: {
           "can follow through on something i start":"commitment","take instruction and apply":"direction",
-          "generally feels good about":"selfEsteem","tell the difference between a safe risk":"safeRisk",
+          "generally feels good about":"selfEsteem","tell the difference between a safe risk":"safeRisk","know what a safe risk":"safeRisk",
           "don't worry if something doesn't work out":"copingFailure","feel like i am a patient":"patience",
           "can take guidance and make my own":"direction","finish whatever i begin":"grit",
           "handle my feelings if things":"copingFailure","can handle my feelings":"copingFailure",
@@ -563,11 +563,17 @@
       return obj;
     }
 
+    // Jotform submission IDs encode the submit time; used when an export has no date column
+    function idToDate(id) {
+      if (!/^\d{19}$/.test(id)) return "";
+      return new Date((Number(id.slice(0,10))/10 + 1124176400) * 1000).toISOString().slice(0,10);
+    }
+
     function csvToSubmissions(text) {
       const rows = parseCSVText(text);
       if (rows.length < 2) return [];
       const headers = rows[0].map(h=>h.trim());
-      return rows.slice(1).map(vals => {
+      const subs = rows.slice(1).map(vals => {
         const submission_answers = {};
         headers.forEach((h, i) => {
           const v = (vals[i] ?? "").trim();
@@ -581,8 +587,24 @@
           }
         });
         const get = (k) => submission_answers[k]?.answer;
-        return { subtitle: get("Submission Date")||get("Submit Date")||get("Date")||get("submit_date")||"", submission_answers };
+        const sid = String(get("Submission ID")||get("ID")||"");
+        return { subtitle: get("Submission Date")||get("Submit Date")||get("Date")||get("submit_date")||idToDate(sid), submission_answers };
       });
+      // Jotform CSV exports store emoji sliders as positions 1–5, but the API sends 1,2,4,6,7.
+      // Convert positions so CSV and live results land on the same 1–7 scale.
+      const nums = [];
+      subs.forEach(sub => Object.values(sub.submission_answers).forEach((q) => {
+        if (q.answer && typeof q.answer === "object" && !Array.isArray(q.answer))
+          Object.values(q.answer).forEach((v) => { const n = Number(v); if (String(v).trim() !== "" && !isNaN(n)) nums.push(n); });
+      }));
+      if (nums.length && nums.every(n => Number.isInteger(n) && n >= 1 && n <= 5)) {
+        const POS = { "1":"1", "2":"2", "3":"4", "4":"6", "5":"7" };
+        subs.forEach(sub => Object.values(sub.submission_answers).forEach((q) => {
+          if (q.answer && typeof q.answer === "object" && !Array.isArray(q.answer))
+            for (const r of Object.keys(q.answer)) if (POS[String(q.answer[r]).trim()]) q.answer[r] = POS[String(q.answer[r]).trim()];
+        }));
+      }
+      return subs;
     }
 
     function aggregateYear(preSubs, postSubs, year, progKey) {
