@@ -366,15 +366,33 @@
     PROGRAM_MAPS.rtr.preStatements  = PROGRAM_MAPS.lts.preStatements;
     PROGRAM_MAPS.rtr.postStatements = PROGRAM_MAPS.lts.postStatements;
     PROGRAM_MAPS.gag.postStatements = PROGRAM_MAPS.gag.preStatements;
+    // Dec 2026 survey check: wording that differs between pre and post, Shred More (combined into Learn to Shred),
+    // and statements the Evaluation Plan assigns to a domain that were missing here.
+    Object.assign(PROGRAM_MAPS.lts.preStatements, {
+      "work toward specific goals":"selfConfidence","manage a difficult problem":"grit","grounded/calm":"perseverance",
+      "build relationships with others":"connection","make important decisions":"decisionMaking",
+      "trust myself when making decisions":"decisionMaking","connected to my surroundings":"connection",
+      "listen to others":"decisionMaking","choose the best option":"decisionMaking","think through my options":"decisionMaking",
+    });
+    Object.assign(PROGRAM_MAPS.lts.postStatements, PROGRAM_MAPS.lts.preStatements, {
+      "remain calm":"perseverance","work out a difficult problem":"grit",
+    });
+    Object.assign(PROGRAM_MAPS.lts.preStatements, PROGRAM_MAPS.lts.postStatements);
+    const TAH_EXTRA = { "listen to others":"decisionMaking","choose the best option":"decisionMaking","when i apply myself":"direction" };
+    Object.assign(PROGRAM_MAPS.tah.preStatements, TAH_EXTRA);
+    Object.assign(PROGRAM_MAPS.tah.postStatements, TAH_EXTRA);
+    const LIA_EXTRA = { "much to be proud":"selfEsteem","change my opinions":"leadership" };
+    Object.assign(PROGRAM_MAPS.lia.preStatements, LIA_EXTRA);
+    Object.assign(PROGRAM_MAPS.lia.postStatements, LIA_EXTRA);
 
     // ── PROGRAM REGISTRY ──────────────────────────────────────────────
     const PROGRAMS = {
-      lts: { label:"Learn to Shred",    activity:"snowboarding",    preId:"220186403793254", postId:"220237527792257" },
+      lts: { label:"Learn to Shred",    activity:"snowboarding",    preId:"220186403793254", postId:"220237527792257", extraPreIds:["220237422951248"], extraPostIds:["220237516340244"] },
       ltr: { label:"Live to Ride",      activity:"mountain biking", preId:"221086211581246", postId:"221086044855254" },
       gag: { label:"Get a Grip",        activity:"rock climbing",   preId:"221085730522246", postId:"221086031429247" },
       tah: { label:"Take a Hike",       activity:"hiking",          preId:"220945019792259", postId:"221235397521251" },
       rtr: { label:"Ready to Roll",     activity:"skateboarding",   preId:"242606915644258", postId:"242906743772262" },
-      lia: { label:"Leaders in Action", activity:"multi-activity",  preId:"222565881985270", postId:"213336384814255" },
+      lia: { label:"Leaders in Action", activity:"multi-activity",  preId:"222565881985270", postId:"260900539047052", midIds:["213336384814255"] },
     };
 
     const FETCH_TIMEOUT_MS = 45000;
@@ -395,15 +413,16 @@
     const relScore = (v) => relMap[String(v||"").replace(/\u00a0/g," ").trim().toLowerCase()]||0;
     const relLabel = (v) => v>=3.5?"Very close":v>=2.5?"Friendly":v>=1.5?"Acquaintances":"Not close";
 
+    // "Like me" answers use the same 5-point positions as the emoji slider (1,2,4,6,7).
+    // Most specific phrases first: "not like me at all" also contains "like me".
     const textScoreMap = {
-      "very much like me":7, "mostly like me":6, "like me":5, "somewhat like me":4,
-      "a little like me":3, "not really like me":2, "not like me at all":1, "not at all like me":1,
+      "not like me at all":1, "not at all like me":1, "not much like me":2, "not really like me":2,
+      "a little like me":3, "somewhat like me":4, "mostly like me":6, "very much like me":7, "like me":5,
     };
     function textToScore(val) {
-      const lc = String(val).toLowerCase().replace(/[\[\]"\\]/g,"").trim();
-      for (const [text, score] of Object.entries(textScoreMap))
-        if (lc.includes(text)) return score;
-      return NaN;
+      const parts = String(val).toLowerCase().replace(/[\[\]"\\]/g,"").split(/\s*[|,]\s*/).map(p=>p.trim()).filter(Boolean);
+      const scores = parts.map(p => { for (const [text, score] of Object.entries(textScoreMap)) if (p.includes(text)) return score; return NaN; }).filter(n=>!isNaN(n));
+      return scores.length ? scores.reduce((a,b)=>a+b,0)/scores.length : NaN;
     }
 
     function matchDomain(rowLabel, stmtMap) {
@@ -414,10 +433,14 @@
     }
 
     // Negatively worded statements: agreeing is the less positive answer, so flip the 1–7 slider
-    const REVERSED_STATEMENTS = ["new situations overwhelm"];
+    const REVERSED_STATEMENTS = ["new situations overwhelm","much to be proud"];
     const isReversed = (rowLabel) => REVERSED_STATEMENTS.some(f=>rowLabel.toLowerCase().includes(f));
 
-    function extractDomains(answers, stmtMap) {
+    // Slider statements that are not outcome measures on purpose (belonging is reported separately)
+    const NOT_OUTCOME = ["part of the group"];
+    const isOutcomeStatement = (label) => { const t = String(label).trim(); return t.length > 8 && !/^\d+$/.test(t) && !NOT_OUTCOME.some(f=>t.toLowerCase().includes(f)); };
+
+    function extractDomains(answers, stmtMap, unmatched) {
       const buckets = {};
       for (const [,qval] of Object.entries(answers||{})) {
         const ans = qval?.answer;
@@ -427,6 +450,7 @@
           let num = parseFloat(score);
           if (isNaN(num)) num = textToScore(score);
           if (!isNaN(num) && num > 0 && isReversed(rowLabel)) num = 8 - num;
+          if (!domain && unmatched && !isNaN(num) && num > 0 && isOutcomeStatement(rowLabel)) unmatched.add(rowLabel.replace(/\u00a0/g," ").trim());
           if (domain && !isNaN(num) && num > 0) {
             if (!buckets[domain]) buckets[domain] = [];
             buckets[domain].push(num);
@@ -496,11 +520,14 @@
       const isYes = (q)=>ansStr(q).trim().toLowerCase().startsWith("yes");
       const isNo  = (q)=>ansStr(q).trim().toLowerCase().startsWith("no");
       const fr = find("friends in this program","make friends in","make a new friend","made a new friend","made new friends");
-      if (fr && ansStr(fr[1]).trim()) r.madeFriend = isYes(fr[1]);
+      // Answers are "Yes"/"No" on some forms and "I made a new friend" / "I made new friends" on others.
+  if (fr && ansStr(fr[1]).trim()) { const t = ansStr(fr[1]); r.madeFriend = isYes(fr[1]) || (/made (a )?new friend/i.test(t) && !/made no new/i.test(t)); }
       const ld = find("volunteer or group leader","leader made you");
       const un = ents.find(([k,q])=>{ const t=qt(k,q); return t.includes("felt unsafe") && !t.includes("leader"); });
-      if (un && ansStr(un[1]).trim()) r.feltUnsafe = isNo(un[1]) ? 0 : 1;
-      if (ld && ansStr(ld[1]).trim()) r.leaderUnsafe = isNo(ld[1]) ? 0 : 1;
+      // Free-text answers: only a yes-type answer ("Yes", "Sometimes", "Just in the scary parts") counts as feeling unsafe; "No", "Nope", "Never", "Not at all" count as safe.
+  const saysUnsafe = (q) => /^(yes|yeah|yep|sometimes|maybe|a little|a bit|kind of|kinda|just|once|only|occasionally)\b/i.test(ansStr(q).trim());
+  if (un && ansStr(un[1]).trim()) r.feltUnsafe = saysUnsafe(un[1]) ? 1 : 0;
+      if (ld && ansStr(ld[1]).trim()) r.leaderUnsafe = saysUnsafe(ld[1]) ? 1 : 0;
       const rt = find("rate this program");
       if (rt) { const v=parseFloat(ansStr(rt[1])); if (!isNaN(v)) r.overallRating=v; }
       // Quote consent: only a "Yes" to the consent question itself counts. No consent question = no consent.
@@ -578,7 +605,11 @@
         headers.forEach((h, i) => {
           const v = (vals[i] ?? "").trim();
           const split = h.split(" >> ");
-          if (split.length === 2) {                       // matrix exported one column per row
+          if (split.length === 3) {                       // checkbox grid: one column per row and answer option
+            const [qName, rowLabel] = split;
+            if (!submission_answers[qName]) submission_answers[qName] = { name:qName, answer:{} };
+            if (v) { const prev = submission_answers[qName].answer[rowLabel]; submission_answers[qName].answer[rowLabel] = prev ? prev+" | "+v : v; }
+          } else if (split.length === 2) {                       // matrix exported one column per row
             const [qName, rowLabel] = split;
             if (!submission_answers[qName]) submission_answers[qName] = { name:qName, answer:{} };
             if (v) submission_answers[qName].answer[rowLabel] = v;
@@ -601,17 +632,42 @@
         const POS = { "1":"1", "2":"2", "3":"4", "4":"6", "5":"7" };
         subs.forEach(sub => Object.values(sub.submission_answers).forEach((q) => {
           if (q.answer && typeof q.answer === "object" && !Array.isArray(q.answer))
-            for (const r of Object.keys(q.answer)) if (POS[String(q.answer[r]).trim()]) q.answer[r] = POS[String(q.answer[r]).trim()];
+            for (const r of Object.keys(q.answer)) { const raw = String(q.answer[r]).trim(); const key = String(Number(raw)); if (raw !== "" && POS[key]) q.answer[r] = POS[key]; }
         }));
       }
       return subs;
     }
 
-    function aggregateYear(preSubs, postSubs, year, progKey) {
-      const stmtMap = PROGRAM_MAPS[progKey] || PROGRAM_MAPS.lts;
+    // Form IDs per program: extra pre/post forms are combined in (e.g. Shred More into Learn to Shred); midIds = mid-way checkpoint.
+    const formIds = (prog, type) => type==="mid" ? (prog.midIds||[])
+      : [prog[type+"Id"], ...((type==="pre" ? prog.extraPreIds : prog.extraPostIds)||[])].filter(Boolean);
+    // Leaders in Action runs September to June, so its surveys are grouped by the year the program ends.
+    function programYear(s, key) {
+      const y = getYear(s);
+      if (key !== "lia" || y === "Unknown") return y;
+      const m = String(s.subtitle || s.created_at || "").match(/(\d{4})[-\/](\d{1,2})/);
+      if (!m) return y;
+      return String(+m[2] >= 8 ? +m[1] + 1 : +m[1]);
+    }
+    function buildYears(pre, post, mid, key) {
+      const ym = {};
+      const add = (arr, type) => (arr||[]).forEach(s => { const y = programYear(s, key); if (!ym[y]) ym[y] = {pre:[],post:[],mid:[]}; ym[y][type].push(s); });
+      add(pre,"pre"); add(post,"post"); add(mid,"mid");
+      return Object.entries(ym).sort(([a],[b])=>a.localeCompare(b)).map(([yr,g]) => aggregateYear(g.pre, g.post, yr, key, g.mid));
+    }
+
+    function aggregateYear(preSubs, postSubs, year, progKey, midSubs) {
+      const stmtMap = PROGRAM_MAPS[progKey] || PROGRAM_MAPS.lts; const unmatched = new Set();
+      midSubs = midSubs || [];
+      // If this year has no post survey with matching statements (older Leaders in Action years), use the mid-way survey as "post".
+      let postSource = "post";
+      const hasScores = (subs, m) => subs.some(s => Object.keys(extractDomains(s.submission_answers||{}, m)).length > 0);
+      if (midSubs.length && !hasScores(postSubs, stmtMap.postStatements)) { postSubs = midSubs; midSubs = []; postSource = "mid"; }
+      const nMid = midSubs.length;
+      const mid = midSubs.map(s => ({ ...extractDomains(s.submission_answers||{}, stmtMap.preStatements, unmatched), _pid: participantKey(s) }));
       const pre = preSubs.map(s => {
         const a = s.submission_answers||{};
-        const domains = extractDomains(a, stmtMap.preStatements);
+        const domains = extractDomains(a, stmtMap.preStatements, unmatched);
         const rel = extractRelationships(a);
         const allAns = Object.values(a).map(v=>Array.isArray(v?.answer)?v.answer[0]:v?.answer||"");
         const wouldWithout = allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("no, i don't think"))?1:allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("not sure"))?0.5:0;
@@ -620,7 +676,7 @@
       });
       const post = postSubs.map(s => {
         const a = s.submission_answers||{};
-        const domains = extractDomains(a, stmtMap.postStatements);
+        const domains = extractDomains(a, stmtMap.postStatements, unmatched);
         const rel = extractRelationships(a);
         const allAns = Object.values(a).flatMap(v=>Array.isArray(v?.answer)?v.answer:[v?.answer||""]);
         const madeFriend = allAns.some(v=>typeof v==="string"&&(v.toLowerCase().includes("made a new friend")||v.toLowerCase().includes("i made a new friend")));
@@ -679,7 +735,7 @@
       pre.forEach(r=>{ if (r._pid) preById[r._pid] = r; });
       post.forEach(r=>{ if (r._pid) postById[r._pid] = r; });
       const matchedIds = Object.keys(preById).filter(id=>postById[id]);
-      const useMatched = matchedIds.length >= MIN_MATCHED;
+      const useMatched = matchedIds.length >= MIN_MATCHED; const midPool = useMatched && mid.some(r=>matchedIds.includes(r._pid)) ? mid.filter(r=>matchedIds.includes(r._pid)) : mid;
       allDomains.forEach(k=>{
         const preVals  = (useMatched ? matchedIds.map(id=>preById[id])  : pre ).map(r=>r[k]).filter(v=>v!=null);
         const postVals = (useMatched ? matchedIds.map(id=>postById[id]) : post).map(r=>r[k]).filter(v=>v!=null);
@@ -694,11 +750,11 @@
           // unmatched proxy: % of post respondents who scored above the pre-survey average
           pctImproved = pct(postVals.filter(v=>v>preAvg).length, postVals.length);
         }
-        domainScores[k] = { pre: preAvg, post: postAvg, pctImproved };
+        domainScores[k] = { pre: preAvg, post: postAvg, pctImproved, mid: midPool.length ? avg(midPool.map(r=>r[k]).filter(v=>v!=null)) : null, };
       });
       return {
         year, nPre:preSubs.length, nPost:postSubs.length, domainScores,
-        nMatched: matchedIds.length, matchBasis: useMatched ? "matched" : "group",
+        unmatched: Array.from(unmatched), postSource, nMid, nMatched: matchedIds.length, matchBasis: useMatched ? "matched" : "group",
         preRelPeer:    avg(pre.map(r=>r.relPeer).filter(Boolean)),
         postRelPeer:   avg(post.map(r=>r.relPeer).filter(Boolean)),
         preRelAdult:   avg(pre.map(r=>r.relAdult).filter(Boolean)),
@@ -913,7 +969,7 @@
           const pctImproved = yearsWithPct.length>0
             ? Math.round(yearsWithPct.reduce((s,y)=>s+y.domainScores[k].pctImproved*(y.nPost||1),0) / totalPost)
             : null;
-          domainScores[k] = { pre: preAvg, post: postAvg, pctImproved };
+          domainScores[k] = { pre: preAvg, post: postAvg, pctImproved, };
         });
         const wavg = key => { const vs=pd.filter(y=>y[key]!=null); return vs.length ? +(vs.reduce((s,y)=>s+y[key],0)/vs.length).toFixed(1) : null; };
         return {
@@ -975,20 +1031,17 @@
           setLoadMsg(`${prog.label} (${Object.keys(result).length + 1} of ${Object.keys(PROGRAMS).length})`);
           appendLog(`── ${prog.label} ──`);
           try {
-            const pre  = await fetchJotformDirect(prog.preId,  apiKey, appendLog, cancelRef);
+            const got = { pre:[], post:[], mid:[] };
+            for (const type of ["pre","post","mid"]) {
+              for (const id of formIds(prog, type)) {
+                if (cancelRef.current) break;
+                got[type] = got[type].concat(await fetchJotformDirect(id, apiKey, appendLog, cancelRef));
+              }
+            }
             if (cancelRef.current) break;
-            const post = await fetchJotformDirect(prog.postId, apiKey, appendLog, cancelRef);
-            if (cancelRef.current) break;
-            if (!pre.length && !post.length) { appendLog(`  skipped — no data`); continue; }
-            const ym = {};
-            [...pre.map(s=>({s,type:"pre"})), ...post.map(s=>({s,type:"post"}))].forEach(({s,type})=>{
-              const y = getYear(s);
-              if (!ym[y]) ym[y] = {pre:[],post:[]};
-              ym[y][type].push(s);
-            });
-            result[key] = Object.entries(ym).sort(([a],[b])=>a.localeCompare(b))
-              .map(([yr,{pre:p,post:po}]) => aggregateYear(p, po, yr, key));
-            appendLog(`  ✓ years: ${Object.keys(ym).join(", ")}`);
+            if (!got.pre.length && !got.post.length && !got.mid.length) { appendLog(`  skipped — no data`); continue; }
+            result[key] = buildYears(got.pre, got.post, got.mid, key);
+            appendLog(`  ✓ years: ${result[key].map(y=>y.year).join(", ")}`);
           } catch(e) {
             if (e.message === "Cancelled") break;
             appendLog(`  ✗ ${e.message}`);
@@ -1210,7 +1263,7 @@
       // CSV UPLOAD SCREEN
       if (screen==="csv") {
         const [batchUploads, setBatchUploads] = useState(
-          Object.fromEntries(Object.keys(PROGRAMS).map(k=>[k,{pre:null,post:null}]))
+          Object.fromEntries(Object.keys(PROGRAMS).map(k=>[k,{pre:[],post:[],mid:[]}]))
         );
         const [batchProcessing, setBatchProcessing] = useState(false);
         const [batchLog, setBatchLog] = useState([]);
@@ -1221,7 +1274,7 @@
           const log = (msg) => setBatchLog(prev=>[...prev,msg]);
           for (const [key, prog] of Object.entries(PROGRAMS)) {
             const files = batchUploads[key];
-            if (!files.pre && !files.post) continue;
+            if (!files.pre.length && !files.post.length && !files.mid.length) continue;
             log(`── ${prog.label} ──`);
             try {
               const readFile = (file) => new Promise((res,rej)=>{
@@ -1230,19 +1283,12 @@
                 r.onerror = rej;
                 r.readAsText(file);
               });
-              const pre  = files.pre  ? parseCSV(await readFile(files.pre))  : [];
-              const post = files.post ? parseCSV(await readFile(files.post)) : [];
-              log(`  Pre: ${pre.length} rows  |  Post: ${post.length} rows`);
-              if (!pre.length && !post.length) { log(`  skipped — empty`); continue; }
-              const ym = {};
-              [...pre.map(s=>({s,type:"pre"})),...post.map(s=>({s,type:"post"}))].forEach(({s,type})=>{
-                const y = getYear(s);
-                if (!ym[y]) ym[y]={pre:[],post:[]};
-                ym[y][type].push(s);
-              });
-              result[key] = Object.entries(ym).sort(([a],[b])=>a.localeCompare(b))
-                .map(([yr,{pre:p,post:po}])=>aggregateYear(p,po,yr,key));
-              log(`  ✓ years: ${Object.keys(ym).join(", ")}`);
+              const readAll = async (list) => { let out = []; for (const f of (list||[])) out = out.concat(parseCSV(await readFile(f))); return out; };
+              const pre = await readAll(files.pre), post = await readAll(files.post), mid = await readAll(files.mid);
+              log(`  Pre: ${pre.length} rows  |  Post: ${post.length} rows${mid.length?`  |  Mid-way: ${mid.length} rows`:""}`);
+              if (!pre.length && !post.length && !mid.length) { log(`  skipped — empty`); continue; }
+              result[key] = buildYears(pre, post, mid, key);
+              log(`  ✓ years: ${result[key].map(y=>y.year).join(", ")}`);
             } catch(e) { log(`  ✗ ${e.message}`); }
           }
           log("── Done ──");
@@ -1250,7 +1296,7 @@
           if (Object.keys(result).length) setResults(result);
         }
 
-        const totalUploaded = Object.values(batchUploads).filter(v=>v.pre||v.post).length;
+        const totalUploaded = Object.values(batchUploads).filter(v=>v.pre.length||v.post.length||v.mid.length).length;
 
         return (
           <div style={{fontFamily:"'Segoe UI',sans-serif",maxWidth:720,margin:"0 auto",padding:24}}>
@@ -1259,13 +1305,13 @@
               <div style={{fontSize:12,opacity:.85,marginTop:4}}>Upload pre and post CSVs for any or all programs. You don't need all 6.</div>
             </div>
             <div style={{background:"#fffbe6",border:`1px solid ${C.GOLD}`,borderRadius:10,padding:"10px 14px",fontSize:12,color:"#7a5c00",marginBottom:18}}>
-              <strong>How to export from JotForm:</strong> Log in → open a survey form → Submissions tab → Export → Download as CSV. Do this for each pre and post survey.
+              <strong>How to export from JotForm:</strong> Log in → open a survey form → Submissions tab → Export → Download as CSV. Do this for each pre and post survey. For Learn to Shred, select the Learn to Shred and Shred More files together (hold Ctrl or Cmd). Leaders in Action also has a mid-way survey box.
             </div>
             <div style={{display:"flex",flexDirection:"column",gap:10,marginBottom:18}}>
               {Object.entries(PROGRAMS).map(([k,p])=>{
                 const u = batchUploads[k];
-                const done = u.pre && u.post;
-                const partial = (u.pre || u.post) && !done;
+                const done = u.pre.length>0 && u.post.length>0;
+                const partial = (u.pre.length>0 || u.post.length>0 || u.mid.length>0) && !done;
                 return (
                   <div key={k} style={{borderRadius:12,border:`2px solid ${done?C.G:partial?C.GOLD:"#e0e0e0"}`,
                     background:done?C.LIGHT:partial?"#fffbe6":"#fafafa",padding:"12px 16px"}}>
@@ -1275,15 +1321,20 @@
                       </div>
                       <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"center"}}>
                         <label style={{fontSize:12,display:"flex",flexDirection:"column",gap:3,cursor:"pointer"}}>
-                          <span style={{fontWeight:600,color:u.pre?C.G:"#888"}}>{u.pre?`✓ ${u.pre.name}`:"Pre-survey CSV"}</span>
-                          <input type="file" accept=".csv" style={{fontSize:11,width:180}}
-                            onChange={e=>setBatchUploads(prev=>({...prev,[k]:{...prev[k],pre:e.target.files[0]}}))}/>
+                          <span style={{fontWeight:600,color:u.pre.length?C.G:"#888"}}>{u.pre.length?`✓ ${u.pre.map(f=>f.name).join(", ")}`:"Pre-survey CSV"}</span>
+                          <input type="file" accept=".csv" multiple style={{fontSize:11,width:180}}
+                            onChange={e=>setBatchUploads(prev=>({...prev,[k]:{...prev[k],pre:Array.from(e.target.files||[])}}))}/>
                         </label>
                         <label style={{fontSize:12,display:"flex",flexDirection:"column",gap:3,cursor:"pointer"}}>
-                          <span style={{fontWeight:600,color:u.post?C.G:"#888"}}>{u.post?`✓ ${u.post.name}`:"Post-survey CSV"}</span>
-                          <input type="file" accept=".csv" style={{fontSize:11,width:180}}
-                            onChange={e=>setBatchUploads(prev=>({...prev,[k]:{...prev[k],post:e.target.files[0]}}))}/>
+                          <span style={{fontWeight:600,color:u.post.length?C.G:"#888"}}>{u.post.length?`✓ ${u.post.map(f=>f.name).join(", ")}`:"Post-survey CSV"}</span>
+                          <input type="file" accept=".csv" multiple style={{fontSize:11,width:180}}
+                            onChange={e=>setBatchUploads(prev=>({...prev,[k]:{...prev[k],post:Array.from(e.target.files||[])}}))}/>
                         </label>
+                        {p.midIds&&(<label style={{fontSize:12,display:"flex",flexDirection:"column",gap:3,cursor:"pointer"}}>
+                          <span style={{fontWeight:600,color:u.mid.length?C.G:"#888"}}>{u.mid.length?`✓ ${u.mid.map(f=>f.name).join(", ")}`:"Mid-way survey CSV"}</span>
+                          <input type="file" accept=".csv" multiple style={{fontSize:11,width:180}}
+                            onChange={e=>setBatchUploads(prev=>({...prev,[k]:{...prev[k],mid:Array.from(e.target.files||[])}}))}/>
+                        </label>)}
                       </div>
                     </div>
                   </div>
@@ -1407,7 +1458,10 @@
                 the group's pre-survey average. It can be high even when the average drops, if a few low scores pull the average down.
                 </>)}
               </div>
-              {activeDomains.length===0&&<div style={{color:"#999",fontSize:13}}>No domain data available.</div>}
+              {yr.unmatched?.length>0&&(<div style={{background:"#fff8e6",border:"1px solid #f0c36d",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:12,color:"#7a5a00",lineHeight:1.6}}><strong>⚠️ {yr.unmatched.length} survey statement{yr.unmatched.length>1?"s are":" is"} not counted in any outcome domain.</strong> The survey wording may have changed in Jotform. Ask for the tool's question mapping to be updated:<ul style={{margin:"6px 0 0 18px",padding:0}}>{yr.unmatched.map((u, i)=><li key={i}>{u}</li>)}</ul></div>)}
+{yr.postSource==="mid"&&(<div style={{background:"#eef5ff",border:"1px solid #c5d8f5",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:12,color:"#3a5a8a",lineHeight:1.6}}>ℹ️ This year has no end-of-program survey with matching questions, so <strong>Post</strong> here uses the <strong>mid-way</strong> survey.</div>)}
+{yr.nMid>0&&(<div style={{background:"#eef5ff",border:"1px solid #c5d8f5",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:12,color:"#3a5a8a",lineHeight:1.6}}>ℹ️ <strong>Mid-way</strong> shows the checkpoint average from the mid-way survey ({yr.nMid} responses), between the pre and post scores.</div>)}
+{activeDomains.length===0&&<div style={{color:"#999",fontSize:13}}>No domain data available.</div>}
               {activeDomains.map(k=>{
                 const d=DOMAIN_META[k]; const s=yr.domainScores?.[k];
                 const gain=s?.pre!=null&&s?.post!=null?+(s.post-s.pre).toFixed(2):null;
@@ -1423,6 +1477,7 @@
                       {gain!=null&&(
                         <div style={{display:"flex",gap:12,fontSize:13,alignItems:"center",flexWrap:"wrap"}}>
                           <span style={{color:"#888"}}>Pre: <strong>{fmt(s.pre)}</strong>/7</span>
+                          {s?.mid!=null&&<span style={{color:"#888"}}>Mid-way: <strong>{fmt(s.mid)}</strong>/7</span>}
                           <span style={{color:"#888"}}>Post: <strong>{fmt(s.post)}</strong>/7</span>
                           <span style={{fontWeight:700,color:gain>0?C.G:gain<0?C.RED:"#888"}}>{gain>0?`+${gain}`:gain}</span>
                           <span style={{fontWeight:700,fontSize:13,color:"#fff",background:gain>0?C.G:gain<0?C.RED:"#aaa",borderRadius:20,padding:"2px 9px"}}>
