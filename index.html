@@ -378,7 +378,7 @@
       "remain calm":"perseverance","work out a difficult problem":"grit",
     });
     Object.assign(PROGRAM_MAPS.lts.preStatements, PROGRAM_MAPS.lts.postStatements);
-    const TAH_EXTRA = { "listen to others":"decisionMaking","choose the best option":"decisionMaking","when i apply myself":"direction" };
+    const TAH_EXTRA = { "listen to others":"decisionMaking","choose the best option":"decisionMaking","when i apply myself":"direction","strong connection to my surroundings":"connection" };
     Object.assign(PROGRAM_MAPS.tah.preStatements, TAH_EXTRA);
     Object.assign(PROGRAM_MAPS.tah.postStatements, TAH_EXTRA);
     const LIA_EXTRA = { "much to be proud":"selfEsteem","change my opinions":"leadership" };
@@ -418,6 +418,8 @@
     const textScoreMap = {
       "not like me at all":1, "not at all like me":1, "not much like me":2, "not really like me":2,
       "a little like me":3, "somewhat like me":4, "mostly like me":6, "very much like me":7, "like me":5,
+      // Agree/disagree grids (e.g. Take a Hike post Q9). Longer phrases first so "disagree" is not read as "agree".
+      "strongly disagree":1, "disagree":2, "neutral":4, "strongly agree":7, "agree":6,
     };
     function textToScore(val) {
       const parts = String(val).toLowerCase().replace(/[\[\]"\\]/g,"").split(/\s*[|,]\s*/).map(p=>p.trim()).filter(Boolean);
@@ -437,7 +439,7 @@
     const isReversed = (rowLabel) => REVERSED_STATEMENTS.some(f=>rowLabel.toLowerCase().includes(f));
 
     // Slider statements that are not outcome measures on purpose (belonging is reported separately)
-    const NOT_OUTCOME = ["part of the group"];
+    const NOT_OUTCOME = ["part of the group","felt included as a participant","positive environment"];
     const isOutcomeStatement = (label) => { const t = String(label).trim(); return t.length > 8 && !/^\d+$/.test(t) && !NOT_OUTCOME.some(f=>t.toLowerCase().includes(f)); };
 
     function extractDomains(answers, stmtMap, unmatched) {
@@ -522,8 +524,8 @@
       const fr = find("friends in this program","make friends in","make a new friend","made a new friend","made new friends");
       // Answers are "Yes"/"No" on some forms and "I made a new friend" / "I made new friends" on others.
   if (fr && ansStr(fr[1]).trim()) { const t = ansStr(fr[1]); r.madeFriend = isYes(fr[1]) || (/made (a )?new friend/i.test(t) && !/made no new/i.test(t)); }
-      const ld = find("volunteer or group leader","leader made you");
-      const un = ents.find(([k,q])=>{ const t=qt(k,q); return t.includes("felt unsafe") && !t.includes("leader"); });
+      const ld = find("volunteer or group leader","leader made you","volunteer or staff member","staff member made you");
+      const un = ents.find(([k,q])=>{ const t=qt(k,q); return (t.includes("felt unsafe")||t.includes("feel unsafe")) && !t.includes("leader") && !t.includes("volunteer") && !t.includes("staff"); });
       // Free-text answers: only a yes-type answer ("Yes", "Sometimes", "Just in the scary parts") counts as feeling unsafe; "No", "Nope", "Never", "Not at all" count as safe.
   const saysUnsafe = (q) => /^(yes|yeah|yep|sometimes|maybe|a little|a bit|kind of|kinda|just|once|only|occasionally)\b/i.test(ansStr(q).trim());
   if (un && ansStr(un[1]).trim()) r.feltUnsafe = saysUnsafe(un[1]) ? 1 : 0;
@@ -680,12 +682,16 @@
         const rel = extractRelationships(a);
         const allAns = Object.values(a).flatMap(v=>Array.isArray(v?.answer)?v.answer:[v?.answer||""]);
         const madeFriend = allAns.some(v=>typeof v==="string"&&(v.toLowerCase().includes("made a new friend")||v.toLowerCase().includes("i made a new friend")));
-        let belonging = 0;
+        let belonging = 0, environment = 0;
         for (const [,qval] of Object.entries(a)) {
           const ans = qval?.answer;
           if (ans && typeof ans==="object"&&!Array.isArray(ans)) {
-            const row = Object.entries(ans).find(([k])=>k.toLowerCase().includes("part of the group"));
-            if (row) { belonging = parseFloat(row[1])||0; break; }
+            // Post-only: "The volunteers and program leaders create a positive environment." (Take a Hike Q9)
+            const env = Object.entries(ans).find(([k])=>k.toLowerCase().includes("positive environment"));
+            if (env && !environment) { const v = parseFloat(env[1]); environment = (isNaN(v) ? textToScore(env[1]) : v) || 0; }
+            // Belonging: "part of the group" slider, or Take a Hike's "I felt included as a participant" (agree/disagree)
+            const row = Object.entries(ans).find(([k])=>{ const t=k.toLowerCase(); return t.includes("part of the group")||t.includes("felt included as a participant"); });
+            if (row) { const v = parseFloat(row[1]); belonging = (isNaN(v) ? textToScore(row[1]) : v) || 0; break; }
           }
         }
         let overallRating = 0;
@@ -721,7 +727,7 @@
             if (typeof qval?.answer==="string"&&qval.answer.toUpperCase()==="YES") { quoteConsent=true; break; }
           }
         }
-        return postFlags(a, { ...domains, ...rel, madeFriend, belonging, overallRating, feltUnsafe, leaderUnsafe, quote, quoteConsent, _pid: participantKey(s) });
+        return postFlags(a, { ...domains, ...rel, madeFriend, belonging, environment, overallRating, feltUnsafe, leaderUnsafe, quote, quoteConsent, _pid: participantKey(s) });
       });
       const allDomains = new Set([
         ...pre.flatMap(r=>Object.keys(r).filter(k=>DOMAIN_META[k])),
@@ -761,6 +767,7 @@
         postRelAdult:  avg(post.map(r=>r.relAdult).filter(Boolean)),
         madeFriendPct:   pct(post.filter(r=>r.madeFriend).length, post.length),
         avgBelonging:    avg(post.map(r=>r.belonging).filter(Boolean)),
+        avgEnvironment:  avg(post.map(r=>r.environment).filter(Boolean)),
         accessNoPct:     pct(pre.filter(r=>r.wouldWithout===1).length, pre.length),
         accessUnsurePct: pct(pre.filter(r=>r.wouldWithout===0.5).length, pre.length),
         newToProgramPct: pct(pre.filter(r=>r.hadBefore===0).length, pre.length),
@@ -1429,6 +1436,7 @@
                   <Card label="Avg Program Rating"    value={yr.avgRating?`${fmtR(yr.avgRating)}/10`:"—"} accent={C.G}/>
                   <Card label="Made New Friends"       value={yr.madeFriendPct!=null?`${yr.madeFriendPct}%`:"—"} accent={C.T}/>
                   <Card label="Sense of Belonging"     value={yr.avgBelonging?`${fmtR(yr.avgBelonging)}/7`:"—"} accent={C.PU}/>
+                  {yr.avgEnvironment ? <Card label="Positive Environment" value={`${fmtR(yr.avgEnvironment)}/7`} sub="Volunteers and leaders (post only)" accent={C.T}/> : null}
                   <Card label="No-Access Without Prog" value={yr.accessNoPct!=null?`${yr.accessNoPct}%`:"—"} accent={C.RED}/>
                   <Card label="Felt Safe"              value={yr.feltSafePct!=null?`${yr.feltSafePct}%`:"—"} accent={C.BL}/>
                 </div>
