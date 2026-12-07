@@ -493,15 +493,38 @@
       return "Unknown";
     }
 
+    // Jotform's live API sends some characters as HTML codes (don&#039;t, &amp;) and some as curly quotes.
+    // Turn everything into plain text so the wording checks give the same result for live data and CSV files.
+    const cleanText = (v) => String(v).replace(/<[^>]*>/g," ").replace(/&#0*39;|&apos;|&rsquo;|&lsquo;|&#8217;|&#8216;|[\u2018\u2019]/gi,"'").replace(/&quot;|&ldquo;|&rdquo;|&#0*34;|[\u201c\u201d]/gi,'"').replace(/&amp;/gi,"&").replace(/&nbsp;|\u00a0/gi," ").replace(/\s+/g," ").trim();
+    const cleanAnswer = (a) => typeof a==="string" ? cleanText(a) : Array.isArray(a) ? a.map((x)=>typeof x==="string"?cleanText(x):x) : (a && typeof a==="object") ? Object.fromEntries(Object.entries(a).map(([k,v])=>[cleanText(k), typeof v==="string"?cleanText(v):v])) : a;
+    // Form items that are not questions (headings, notices, page breaks)
+    const STATIC_TYPES = ["control_head","control_text","control_button","control_pagebreak","control_divider","control_image","control_collapse"];
+    // Safety answers are free text ("Please explain why or why not"). Counts as feeling unsafe or uncomfortable when the youth
+    // says yes / sometimes / a little, or describes feeling unsafe, uncomfortable or scared without negating it.
+    // Answers that start with no / never / not, or that say they were joking, count as safe.
+    const textSaysUnsafe = (raw) => {
+      const lc = String(raw||"").replace(/\s+/g," ").trim().toLowerCase(); if (!lc) return false;
+      if (/\b(joking|kidding|jk)\b/.test(lc)) return false;
+      const first = lc.split(" ").slice(0,5).join(" ");
+      if (/^(no|nope|never|not)/.test(lc) || /\b(no+[a-z]?|nope+|nah|naw|nuh|never|not|none|nada|n\/a|idk|didn.?t|haven.?t|hasn.?t|havnt|wasn.?t|wouldn.?t|neither)\b/.test(first)) return false;
+      if (/^(yes|yeah|yep|sometimes|a little|a bit|kind of|kinda|once|only|occasionally)\b/.test(lc)) return true;
+      if (/\b(doesn.?t|didn.?t|don.?t|not) (always )?feel safe\b/.test(lc)) return true;
+      const re = /\b(unsafe|uncomfortable|scared|scary|terrified|afraid)\b/g; let m, hit = false;
+      while ((m = re.exec(lc))) { const before = lc.slice(Math.max(0, m.index-35), m.index); if (!/\b(never|not|no one|nobody|nothing|didn.?t|haven.?t|havnt|wasn.?t|don.?t|doesn.?t|nor|no)\b/.test(before)) { hit = true; break; } }
+      return hit && !/\b(felt|feel|feeling) (very |really |super |completely |definitely )?(safe|comfortable)\b/.test(lc);
+    };
+
     function normaliseSubmission(raw) {
       if (!raw || typeof raw !== "object") return null;
       if (raw.submission_answers && typeof raw.submission_answers === "object") return raw;
-      if (raw.answers && typeof raw.answers === "object") {
+      if (raw.answers && typeof raw.answers === "object") { if (String(raw.status||"").toUpperCase()==="DELETED") return null;
         const submission_answers = {};
         for (const [qid, qdata] of Object.entries(raw.answers)) {
           if (!qdata || typeof qdata !== "object") continue;
-          const answer = qdata.answer ?? qdata.prettyFormat ?? qdata.text ?? "";
-          const name   = qdata.text || qdata.name || String(qid);
+          if (STATIC_TYPES.includes(qdata.type)) continue;
+          // An unanswered question has no "answer": leave it blank (never use the question text as the answer)
+          const answer = cleanAnswer(qdata.answer ?? qdata.prettyFormat ?? "");
+          const name   = cleanText(qdata.text || qdata.name || String(qid));
           submission_answers[qid] = { answer, name };
         }
         return { subtitle: raw.created_at || raw.submit_date || raw.id || "", submission_answers };
@@ -534,7 +557,7 @@
       const ld = find("volunteer or group leader","leader made you","volunteer or staff member","staff member made you");
       const un = ents.find(([k,q])=>{ const t=qt(k,q); return (t.includes("felt unsafe")||t.includes("feel unsafe")) && !t.includes("leader") && !t.includes("volunteer") && !t.includes("staff"); });
       // Free-text answers: only a yes-type answer ("Yes", "Sometimes", "Just in the scary parts") counts as feeling unsafe; "No", "Nope", "Never", "Not at all" count as safe.
-  const saysUnsafe = (q) => /^(yes|yeah|yep|sometimes|maybe|a little|a bit|kind of|kinda|just|once|only|occasionally)\b/i.test(ansStr(q).trim());
+  const saysUnsafe = (q) => textSaysUnsafe(ansStr(q));
   if (un && ansStr(un[1]).trim()) r.feltUnsafe = saysUnsafe(un[1]) ? 1 : 0;
       if (ld && ansStr(ld[1]).trim()) r.leaderUnsafe = saysUnsafe(ld[1]) ? 1 : 0;
       // Which of these questions this survey actually asked (so a program without the question shows "—", not 0%)
@@ -610,11 +633,11 @@
     function csvToSubmissions(text) {
       const rows = parseCSVText(text);
       if (rows.length < 2) return [];
-      const headers = rows[0].map(h=>h.trim());
+      const headers = rows[0].map(h=>cleanText(h));
       const subs = rows.slice(1).map(vals => {
         const submission_answers = {};
         headers.forEach((h, i) => {
-          const v = (vals[i] ?? "").trim();
+          const v = cleanText(vals[i] ?? "");
           const split = h.split(" >> ");
           if (split.length === 3) {                       // checkbox grid: one column per row and answer option
             const [qName, rowLabel] = split;
@@ -688,7 +711,7 @@
         // "Have you ever ... before this program?" Yes/No. null when the survey does not ask it.
         const bq = Object.values(a).find(v=>/before this program/i.test(String(v?.text||v?.name||"")) && typeof v?.answer==="string" && v.answer.trim());
         const hadBefore = bq ? (/^yes/i.test(bq.answer.trim()) ? 1 : 0) : null;
-        let accessAsked = Object.values(a).some(v=>typeof v?.answer==="string" && /weren.{1,8}t in this program/i.test(String(v?.text||v?.name||""))) || allAns.some(v=>typeof v==="string" && /without this program|regardless of this program|with family or friends/i.test(v));
+        let accessAsked = Object.values(a).some(v=>typeof v?.answer==="string" && v.answer.trim() !== "" && /weren.{1,8}t in this program/i.test(String(v?.text||v?.name||""))) || allAns.some(v=>typeof v==="string" && /without this program|regardless of this program|with family or friends/i.test(v));
         // Leaders in Action asks "how often would you have access" per activity (a grid). A youth who answers "Never" for at least one activity
         // counts as having no access without the program; "not sure" for every answered activity counts as unsure.
         if (!accessAsked) {
@@ -751,6 +774,10 @@
         }
         return postFlags(a, { ...domains, ...rel, madeFriend, belonging, environment, overallRating, feltUnsafe, leaderUnsafe, quote, quoteConsent, _pid: participantKey(s) });
       });
+      // Program rating is out of 10 on current forms. The old Leaders in Action post form asked out of 5, so a year where
+      // every rating is 5 or less is treated as a 5-point scale and doubled, to keep it comparable.
+      const ratingVals = post.map((r)=>r.overallRating).filter((v)=>v>0);
+      if (ratingVals.length && ratingVals.every((v)=>v<=5)) post.forEach((r)=>{ if (r.overallRating>0) r.overallRating = Math.min(10, r.overallRating*2); });
       const allDomains = new Set([
         ...pre.flatMap(r=>Object.keys(r).filter(k=>DOMAIN_META[k])),
         ...post.flatMap(r=>Object.keys(r).filter(k=>DOMAIN_META[k])),
@@ -762,6 +789,12 @@
       const preById = {}, postById = {};
       pre.forEach(r=>{ if (r._pid) preById[r._pid] = r; });
       post.forEach(r=>{ if (r._pid) postById[r._pid] = r; });
+      // Youth sometimes type the wrong birth year (often the current year). If a post-survey youth has the same initials and
+      // birth day + month as exactly one unmatched pre-survey youth (and no one else shares them), treat them as the same youth.
+      const dayMonthKey = (id) => { const [b, ini] = id.split("|"); return b.slice(4) + "|" + ini; };
+      const unmatchedPre = Object.keys(preById).filter(id=>!postById[id]);
+      const unmatchedPost = Object.keys(postById).filter(id=>!preById[id]);
+      unmatchedPost.forEach(id=>{ const k = dayMonthKey(id); const c = unmatchedPre.filter(x=>dayMonthKey(x)===k); if (c.length===1 && unmatchedPost.filter(x=>dayMonthKey(x)===k).length===1) preById[id] = preById[c[0]]; });
       const matchedIds = Object.keys(preById).filter(id=>postById[id]);
       const useMatched = matchedIds.length >= MIN_MATCHED; const midPool = useMatched && mid.some(r=>matchedIds.includes(r._pid)) ? mid.filter(r=>matchedIds.includes(r._pid)) : mid;
       allDomains.forEach(k=>{
