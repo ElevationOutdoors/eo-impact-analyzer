@@ -406,7 +406,7 @@
     const fmtR = (v) => v!=null?Number(v).toFixed(1):null;
     // % of the rows that pass the test; null (shown as "—") when nobody was asked
     // Latest year with post-survey results (a year with only pre surveys, e.g. a cohort still running, is not the default)
-    const PRE_KEYS = ["preRelPeer","preRelAdult","accessNoPct","accessUnsurePct","newToProgramPct"];
+    const PRE_KEYS = ["preRelPeer","preRelAdult","accessNoPct","accessUnsurePct","newToProgramPct","completionPct"];
     const latestYear = (pd) => { const done = pd.filter(y=>y.nPost>0); const l = done.length ? done : pd; return l.length ? l[l.length-1].year : null; };
     const pctOf = (rows, test) => rows.length ? pct(rows.filter(test).length, rows.length) : null;
     const pctGain = (pre,post) => (pre!=null&&pre>0&&post!=null) ? Math.round(((post-pre)/pre)*100) : null;
@@ -815,7 +815,9 @@
       });
       return {
         year, nPre:preSubs.length, nPost:postSubs.length, domainScores,
-        unmatched: Array.from(unmatched), postSource, nMid, nMatched: matchedIds.length, matchBasis: useMatched ? "matched" : "group",
+        unmatched: Array.from(unmatched), postSource, nMid, nMatched: matchedIds.length,
+        // % of pre-survey youth who also completed the post survey (matched on birthdate + initials)
+        completionPct: (pre.length && post.length) ? pct(Math.min(matchedIds.length, pre.length), pre.length) : null, matchBasis: useMatched ? "matched" : "group",
         preRelPeer:    avg(pre.map(r=>r.relPeer).filter(Boolean)),
         postRelPeer:   avg(post.map(r=>r.relPeer).filter(Boolean)),
         preRelAdult:   avg(pre.map(r=>r.relAdult).filter(Boolean)),
@@ -999,7 +1001,7 @@
         const wavg = key => { const vs=allPY.filter(y=>y[key]!=null); const w=y=>Math.max(1,(PRE_KEYS.includes(key)?y.nPre:y.nPost)||1); const tw=vs.reduce((s,y)=>s+w(y),0); return vs.length ? +(vs.reduce((s,y)=>s+y[key]*w(y),0)/tw).toFixed(1) : null; };
         return {
           combined: {
-            year: yearFilter, nPre: allPY.reduce((s,y)=>s+(y.nPre||0),0), nPost: allPY.reduce((s,y)=>s+(y.nPost||0),0),
+            year: yearFilter, nMatched: allPY.reduce((s,y)=>s+(y.nMatched||0),0), nPre: allPY.reduce((s,y)=>s+(y.nPre||0),0), nPost: allPY.reduce((s,y)=>s+(y.nPost||0),0),
             domainScores,
             preRelPeer: wavg("preRelPeer"), postRelPeer: wavg("postRelPeer"),
             preRelAdult: wavg("preRelAdult"), postRelAdult: wavg("postRelAdult"),
@@ -1007,7 +1009,7 @@
             accessNoPct: wavg("accessNoPct"), accessUnsurePct: wavg("accessUnsurePct"),
             newToProgramPct: wavg("newToProgramPct"),
             avgRating: wavg("avgRating"), highRatingPct: wavg("highRatingPct"),
-            feltSafePct: wavg("feltSafePct"), leaderSafePct: wavg("leaderSafePct"),
+            completionPct: wavg("completionPct"), feltSafePct: wavg("feltSafePct"), leaderSafePct: wavg("leaderSafePct"),
             quotes: allPY.flatMap(y=>y.quotes||[]),
           },
           perProgram: programYears,
@@ -1047,7 +1049,7 @@
           accessNoPct:   wavg("accessNoPct"),  accessUnsurePct: wavg("accessUnsurePct"),
           newToProgramPct: wavg("newToProgramPct"),
           avgRating:     wavg("avgRating"),    highRatingPct: wavg("highRatingPct"),
-          feltSafePct:   wavg("feltSafePct"),  leaderSafePct: wavg("leaderSafePct"),
+          completionPct: wavg("completionPct"), feltSafePct:   wavg("feltSafePct"),  leaderSafePct: wavg("leaderSafePct"),
           quotes: pd.flatMap(y=>y.quotes||[]),
         };
       }
@@ -1489,6 +1491,10 @@
           {tab==="📊 Overview"&&(
             <>
               <Sec title={isAllProgs ? `All Programs — ${selYear} (${Object.keys(perProgramYr).length} programs, pre n=${yr.nPre||"—"}, post n=${yr.nPost||"—"})` : `${progLabel} — ${selYear} (pre n=${yr.nPre||"—"}, post n=${yr.nPost||"—"}${yr.matchBasis==="matched"?`, ${yr.nMatched} matched youth`:", unmatched groups"})`}>
+                {(()=>{ const nUsed = isAllProgs ? null : (yr.matchBasis==="matched" ? yr.nMatched : Math.min(yr.nPre||0, yr.nPost||0)); return (nUsed!=null && nUsed>0 && nUsed<10) ? (
+                  <div style={{background:"#fff8e1",border:"1px solid #f0d58a",borderRadius:10,padding:"9px 13px",marginBottom:12,fontSize:12,color:"#7a5b00",lineHeight:1.6}}>
+                    ⚠️ <strong>Small group:</strong> these results are based on {nUsed} youth, so one person can move a score a lot. Use them with care, especially when comparing years.
+                  </div>) : null; })()}
                 <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
                   <Card label="Avg Program Rating"    value={yr.avgRating?`${fmtR(yr.avgRating)}/10`:"—"} accent={C.G}/>
                   <Card label="Made New Friends"       value={yr.madeFriendPct!=null?`${yr.madeFriendPct}%`:"—"} accent={C.T}/>
@@ -1496,6 +1502,7 @@
                   {yr.avgEnvironment ? <Card label="Positive Environment" value={`${fmtR(yr.avgEnvironment)}/7`} sub="Volunteers and leaders (post only)" accent={C.T}/> : null}
                   <Card label="No-Access Without Prog" value={yr.accessNoPct!=null?`${yr.accessNoPct}%`:"—"} accent={C.RED}/>
                   <Card label="Felt Safe"              value={yr.feltSafePct!=null?`${yr.feltSafePct}%`:"—"} accent={C.BL}/>
+                  <Card label="Completed Both Surveys" value={yr.completionPct!=null?`${yr.completionPct}%`:"—"} sub={yr.nMatched!=null&&yr.nPre?`${yr.nMatched} of ${yr.nPre} pre-survey youth`:"pre-survey youth who also did the post"} accent={C.GR}/>
                 </div>
               </Sec>
               <Sec title="Outcome Domain Gains — Pre vs. Post (avg score, 1–7 scale)">
