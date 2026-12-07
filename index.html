@@ -684,15 +684,15 @@
         const domains = extractDomains(a, stmtMap.preStatements, unmatched);
         const rel = extractRelationships(a);
         const allAns = Object.values(a).map(v=>Array.isArray(v?.answer)?v.answer[0]:v?.answer||"");
-        let wouldWithout = allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("no, i don't think"))?1:allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("not sure"))?0.5:0;
+        let wouldWithout = allAns.some(v=>typeof v==="string"&&/no, i don.{1,8}t think/i.test(v))?1:allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("not sure"))?0.5:0;
         // "Have you ever ... before this program?" Yes/No. null when the survey does not ask it.
         const bq = Object.values(a).find(v=>/before this program/i.test(String(v?.text||v?.name||"")) && typeof v?.answer==="string" && v.answer.trim());
         const hadBefore = bq ? (/^yes/i.test(bq.answer.trim()) ? 1 : 0) : null;
-        let accessAsked = Object.values(a).some(v=>typeof v?.answer==="string" && /weren.t in this program/i.test(String(v?.text||v?.name||"")));
+        let accessAsked = Object.values(a).some(v=>typeof v?.answer==="string" && /weren.{1,8}t in this program/i.test(String(v?.text||v?.name||""))) || allAns.some(v=>typeof v==="string" && /without this program|regardless of this program|with family or friends/i.test(v));
         // Leaders in Action asks "how often would you have access" per activity (a grid). A youth who answers "Never" for at least one activity
         // counts as having no access without the program; "not sure" for every answered activity counts as unsure.
         if (!accessAsked) {
-          const grid = Object.values(a).find(v=>/weren.t in this program/i.test(String(v?.text||v?.name||"")) && v?.answer && typeof v.answer==="object" && !Array.isArray(v.answer));
+          const grid = Object.values(a).find(v=>/weren.{1,8}t in this program/i.test(String(v?.text||v?.name||"")) && v?.answer && typeof v.answer==="object" && !Array.isArray(v.answer));
           const vals = grid ? Object.values(grid.answer).map(v=>String(v||"").trim().toLowerCase()).filter(Boolean) : [];
           if (vals.length) { accessAsked = true; wouldWithout = vals.some(v=>v.startsWith("never")) ? 1 : vals.every(v=>v.includes("not sure")) ? 0.5 : 0; }
         }
