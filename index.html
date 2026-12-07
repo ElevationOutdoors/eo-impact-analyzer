@@ -486,6 +486,29 @@
     }
 
     // ── PARTICIPANT MATCHING (birthdate + initials, per Evaluation Plan identifiers) ──
+    // Post-survey yes/no answers, found by the question's own wording (not by guessing from any "Yes" anywhere).
+    function postFlags(a, base) {
+      const r = { ...base };
+      const ents = Object.entries(a||{});
+      const qt = (k,q)=>String((q&&(q.text||q.name))||k).toLowerCase();
+      const ansStr = (q)=>Array.isArray(q&&q.answer)?q.answer.join(" "):(typeof (q&&q.answer)==="string"?q.answer:"");
+      const find = (...keys)=>ents.find(([k,q])=>keys.some(s=>qt(k,q).includes(s)));
+      const isYes = (q)=>ansStr(q).trim().toLowerCase().startsWith("yes");
+      const isNo  = (q)=>ansStr(q).trim().toLowerCase().startsWith("no");
+      const fr = find("friends in this program","make friends in","make a new friend","made a new friend","made new friends");
+      if (fr && ansStr(fr[1]).trim()) r.madeFriend = isYes(fr[1]);
+      const ld = find("volunteer or group leader","leader made you");
+      const un = ents.find(([k,q])=>{ const t=qt(k,q); return t.includes("felt unsafe") && !t.includes("leader"); });
+      if (un && ansStr(un[1]).trim()) r.feltUnsafe = isNo(un[1]) ? 0 : 1;
+      if (ld && ansStr(ld[1]).trim()) r.leaderUnsafe = isNo(ld[1]) ? 0 : 1;
+      const rt = find("rate this program");
+      if (rt) { const v=parseFloat(ansStr(rt[1])); if (!isNaN(v)) r.overallRating=v; }
+      // Quote consent: only a "Yes" to the consent question itself counts. No consent question = no consent.
+      const cs = ents.filter(([k,q])=>{ const t=qt(k,q); return (t.includes("quote")||t.includes("consent")||t.includes("permission")) && (isYes(q)||isNo(q)); });
+      r.quoteConsent = cs.some(([,q])=>isYes(q));
+      return r;
+    }
+
     function participantKey(sub) {
       let birth = "", initials = "";
       for (const [qid, qval] of Object.entries(sub?.submission_answers||{})) {
@@ -620,7 +643,7 @@
             if (typeof qval?.answer==="string"&&qval.answer.toUpperCase()==="YES") { quoteConsent=true; break; }
           }
         }
-        return { ...domains, ...rel, madeFriend, belonging, overallRating, feltUnsafe, leaderUnsafe, quote, quoteConsent, _pid: participantKey(s) };
+        return postFlags(a, { ...domains, ...rel, madeFriend, belonging, overallRating, feltUnsafe, leaderUnsafe, quote, quoteConsent, _pid: participantKey(s) });
       });
       const allDomains = new Set([
         ...pre.flatMap(r=>Object.keys(r).filter(k=>DOMAIN_META[k])),
