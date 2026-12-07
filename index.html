@@ -402,6 +402,11 @@
     const pct = (n,t) => t?Math.round(n/t*100):0;
     const fmt = (v) => v!=null?Number(v).toFixed(2):null;
     const fmtR = (v) => v!=null?Number(v).toFixed(1):null;
+    // % of the rows that pass the test; null (shown as "—") when nobody was asked
+    // Latest year with post-survey results (a year with only pre surveys, e.g. a cohort still running, is not the default)
+    const PRE_KEYS = ["preRelPeer","preRelAdult","accessNoPct","accessUnsurePct","newToProgramPct"];
+    const latestYear = (pd) => { const done = pd.filter(y=>y.nPost>0); const l = done.length ? done : pd; return l.length ? l[l.length-1].year : null; };
+    const pctOf = (rows, test) => rows.length ? pct(rows.filter(test).length, rows.length) : null;
     const pctGain = (pre,post) => (pre!=null&&pre>0&&post!=null) ? Math.round(((post-pre)/pre)*100) : null;
     // 1–4 scale covering every option on the live forms (incl. Jotform typo "aquaintances")
     const relMap = {
@@ -530,6 +535,8 @@
   const saysUnsafe = (q) => /^(yes|yeah|yep|sometimes|maybe|a little|a bit|kind of|kinda|just|once|only|occasionally)\b/i.test(ansStr(q).trim());
   if (un && ansStr(un[1]).trim()) r.feltUnsafe = saysUnsafe(un[1]) ? 1 : 0;
       if (ld && ansStr(ld[1]).trim()) r.leaderUnsafe = saysUnsafe(ld[1]) ? 1 : 0;
+      // Which of these questions this survey actually asked (so a program without the question shows "—", not 0%)
+      r.friendAsked = !!(fr && ansStr(fr[1]).trim()); r.safeAsked = !!(un && ansStr(un[1]).trim()); r.leaderAsked = !!(ld && ansStr(ld[1]).trim());
       const rt = find("rate this program");
       if (rt) { const v=parseFloat(ansStr(rt[1])); if (!isNaN(v)) r.overallRating=v; }
       // Quote consent: only a "Yes" to the consent question itself counts. No consent question = no consent.
@@ -655,6 +662,9 @@
       const ym = {};
       const add = (arr, type) => (arr||[]).forEach(s => { const y = programYear(s, key); if (!ym[y]) ym[y] = {pre:[],post:[],mid:[]}; ym[y][type].push(s); });
       add(pre,"pre"); add(post,"post"); add(mid,"mid");
+      // A youth who submits the same survey twice in one year (same birthdate + initials) is counted once, using their latest answers.
+      const dedupe = (arr) => { const byId = {}, out = []; [...arr].sort((x,y)=>String(x.subtitle||x.created_at||"").localeCompare(String(y.subtitle||y.created_at||""))).forEach(s=>{ const id = participantKey(s); if (id) byId[id] = s; else out.push(s); }); return out.concat(Object.values(byId)); };
+      Object.values(ym).forEach((g)=>{ g.pre = dedupe(g.pre); g.post = dedupe(g.post); g.mid = dedupe(g.mid); });
       return Object.entries(ym).sort(([a],[b])=>a.localeCompare(b)).map(([yr,g]) => aggregateYear(g.pre, g.post, yr, key, g.mid));
     }
 
@@ -672,9 +682,19 @@
         const domains = extractDomains(a, stmtMap.preStatements, unmatched);
         const rel = extractRelationships(a);
         const allAns = Object.values(a).map(v=>Array.isArray(v?.answer)?v.answer[0]:v?.answer||"");
-        const wouldWithout = allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("no, i don't think"))?1:allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("not sure"))?0.5:0;
-        const hadBefore = allAns.some(v=>typeof v==="string"&&v==="Yes")?1:0;
-        return { ...domains, ...rel, wouldWithout, hadBefore, _pid: participantKey(s) };
+        let wouldWithout = allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("no, i don't think"))?1:allAns.some(v=>typeof v==="string"&&v.toLowerCase().includes("not sure"))?0.5:0;
+        // "Have you ever ... before this program?" Yes/No. null when the survey does not ask it.
+        const bq = Object.values(a).find(v=>/before this program/i.test(String(v?.text||v?.name||"")) && typeof v?.answer==="string" && v.answer.trim());
+        const hadBefore = bq ? (/^yes/i.test(bq.answer.trim()) ? 1 : 0) : null;
+        let accessAsked = Object.values(a).some(v=>typeof v?.answer==="string" && /weren.t in this program/i.test(String(v?.text||v?.name||"")));
+        // Leaders in Action asks "how often would you have access" per activity (a grid). A youth who answers "Never" for at least one activity
+        // counts as having no access without the program; "not sure" for every answered activity counts as unsure.
+        if (!accessAsked) {
+          const grid = Object.values(a).find(v=>/weren.t in this program/i.test(String(v?.text||v?.name||"")) && v?.answer && typeof v.answer==="object" && !Array.isArray(v.answer));
+          const vals = grid ? Object.values(grid.answer).map(v=>String(v||"").trim().toLowerCase()).filter(Boolean) : [];
+          if (vals.length) { accessAsked = true; wouldWithout = vals.some(v=>v.startsWith("never")) ? 1 : vals.every(v=>v.includes("not sure")) ? 0.5 : 0; }
+        }
+        return { ...domains, ...rel, wouldWithout, hadBefore, accessAsked, _pid: participantKey(s) };
       });
       const post = postSubs.map(s => {
         const a = s.submission_answers||{};
@@ -765,16 +785,16 @@
         postRelPeer:   avg(post.map(r=>r.relPeer).filter(Boolean)),
         preRelAdult:   avg(pre.map(r=>r.relAdult).filter(Boolean)),
         postRelAdult:  avg(post.map(r=>r.relAdult).filter(Boolean)),
-        madeFriendPct:   pct(post.filter(r=>r.madeFriend).length, post.length),
+        madeFriendPct:   pctOf(post.filter(r=>r.friendAsked), r=>r.madeFriend),
         avgBelonging:    avg(post.map(r=>r.belonging).filter(Boolean)),
         avgEnvironment:  avg(post.map(r=>r.environment).filter(Boolean)),
-        accessNoPct:     pct(pre.filter(r=>r.wouldWithout===1).length, pre.length),
-        accessUnsurePct: pct(pre.filter(r=>r.wouldWithout===0.5).length, pre.length),
-        newToProgramPct: pct(pre.filter(r=>r.hadBefore===0).length, pre.length),
+        accessNoPct:     pctOf(pre.filter(r=>r.accessAsked), r=>r.wouldWithout===1),
+        accessUnsurePct: pctOf(pre.filter(r=>r.accessAsked), r=>r.wouldWithout===0.5),
+        newToProgramPct: pctOf(pre.filter(r=>r.hadBefore!=null), r=>r.hadBefore===0),
         avgRating:       avg(post.map(r=>r.overallRating).filter(Boolean)),
-        highRatingPct:   pct(post.filter(r=>r.overallRating>=8).length, post.length),
-        feltSafePct:     pct(post.filter(r=>r.feltUnsafe===0).length, post.length),
-        leaderSafePct:   pct(post.filter(r=>r.leaderUnsafe===0).length, post.length),
+        highRatingPct:   pctOf(post.filter(r=>r.overallRating), r=>r.overallRating>=8),
+        feltSafePct:     pctOf(post.filter(r=>r.safeAsked), r=>r.feltUnsafe===0),
+        leaderSafePct:   pctOf(post.filter(r=>r.leaderAsked), r=>r.leaderUnsafe===0),
         quotes: post.filter(r=>r.quoteConsent&&r.quote&&r.quote.length>30).map(r=>r.quote),
       };
     }
@@ -940,14 +960,15 @@
             ? Math.round(withPct.reduce((s,y)=>s+y.domainScores[k].pctImproved*(y.nPost||1),0)/totPost) : null;
           domainScores[k] = { pre:avg(preVals), post:avg(postVals), pctImproved };
         });
-        const wavg = key => { const vs=allPY.filter(y=>y[key]!=null); return vs.length ? +(vs.reduce((s,y)=>s+y[key],0)/vs.length).toFixed(1) : null; };
+        // Weighted by number of youth (pre-survey measures by pre count, the rest by post count), so a small group does not count as much as a large one
+        const wavg = key => { const vs=allPY.filter(y=>y[key]!=null); const w=y=>Math.max(1,(PRE_KEYS.includes(key)?y.nPre:y.nPost)||1); const tw=vs.reduce((s,y)=>s+w(y),0); return vs.length ? +(vs.reduce((s,y)=>s+y[key]*w(y),0)/tw).toFixed(1) : null; };
         return {
           combined: {
             year: yearFilter, nPre: allPY.reduce((s,y)=>s+(y.nPre||0),0), nPost: allPY.reduce((s,y)=>s+(y.nPost||0),0),
             domainScores,
             preRelPeer: wavg("preRelPeer"), postRelPeer: wavg("postRelPeer"),
             preRelAdult: wavg("preRelAdult"), postRelAdult: wavg("postRelAdult"),
-            madeFriendPct: wavg("madeFriendPct"), avgBelonging: wavg("avgBelonging"),
+            madeFriendPct: wavg("madeFriendPct"), avgBelonging: wavg("avgBelonging"), avgEnvironment: wavg("avgEnvironment"),
             accessNoPct: wavg("accessNoPct"), accessUnsurePct: wavg("accessUnsurePct"),
             newToProgramPct: wavg("newToProgramPct"),
             avgRating: wavg("avgRating"), highRatingPct: wavg("highRatingPct"),
@@ -978,7 +999,8 @@
             : null;
           domainScores[k] = { pre: preAvg, post: postAvg, pctImproved, };
         });
-        const wavg = key => { const vs=pd.filter(y=>y[key]!=null); return vs.length ? +(vs.reduce((s,y)=>s+y[key],0)/vs.length).toFixed(1) : null; };
+        // Weighted by number of youth (pre-survey measures by pre count, the rest by post count), so a small group does not count as much as a large one
+        const wavg = key => { const vs=pd.filter(y=>y[key]!=null); const w=y=>Math.max(1,(PRE_KEYS.includes(key)?y.nPre:y.nPost)||1); const tw=vs.reduce((s,y)=>s+w(y),0); return vs.length ? +(vs.reduce((s,y)=>s+y[key]*w(y),0)/tw).toFixed(1) : null; };
         return {
           year:"All Time",
           nPre:  pd.reduce((s,y)=>s+(y.nPre||0),0),
@@ -986,7 +1008,7 @@
           domainScores,
           preRelPeer:    wavg("preRelPeer"),   postRelPeer:  wavg("postRelPeer"),
           preRelAdult:   wavg("preRelAdult"),  postRelAdult: wavg("postRelAdult"),
-          madeFriendPct: wavg("madeFriendPct"), avgBelonging: wavg("avgBelonging"),
+          madeFriendPct: wavg("madeFriendPct"), avgBelonging: wavg("avgBelonging"), avgEnvironment: wavg("avgEnvironment"),
           accessNoPct:   wavg("accessNoPct"),  accessUnsurePct: wavg("accessUnsurePct"),
           newToProgramPct: wavg("newToProgramPct"),
           avgRating:     wavg("avgRating"),    highRatingPct: wavg("highRatingPct"),
@@ -1013,8 +1035,7 @@
         const keys = Object.keys(data);
         if (!keys.length) { loadDemo(); return; }
         const first = keys[0]; setProgram(first);
-        const ys = (data[first]||[]).map(y=>y.year);
-        setSelYear(ys[ys.length-1]||null);
+        setSelYear(latestYear(data[first]||[]));
         setScreen("results"); setTab("📊 Overview");
       }
       function loadDemo() { cancelRef.current=true; setResults(DEMO, true); }
@@ -1400,7 +1421,8 @@
               {Object.keys(allData).length>1&&(
                 <button onClick={()=>{
                   setProgram("all");
-                  const ys=[...new Set(Object.values(allData).flatMap(pd=>pd.map(y=>y.year)))].sort();
+                  const done=[...new Set(Object.values(allData).flatMap(pd=>pd.filter(y=>y.nPost>0).map(y=>y.year)))].sort();
+                  const ys=done.length?done:[...new Set(Object.values(allData).flatMap(pd=>pd.map(y=>y.year)))].sort();
                   setSelYear(ys[ys.length-1]||null); setTab("📊 Overview");
                 }} style={{fontSize:11,fontWeight:700,padding:"4px 12px",borderRadius:10,border:"none",cursor:"pointer",
                   background:program==="all"?"#fff":"rgba(255,255,255,.3)",
@@ -1410,7 +1432,7 @@
                 </button>
               )}
               {Object.entries(PROGRAMS).filter(([k])=>allData[k]).map(([k,p])=>(
-                <button key={k} onClick={()=>{setProgram(k);const ys=(allData[k]||[]).map(y=>y.year);setSelYear(ys[ys.length-1]||null);setTab("📊 Overview");}}
+                <button key={k} onClick={()=>{setProgram(k);setSelYear(latestYear(allData[k]||[]));setTab("📊 Overview");}}
                   style={{fontSize:11,fontWeight:600,padding:"4px 10px",borderRadius:10,border:"none",cursor:"pointer",
                     background:program===k?"#fff":"rgba(255,255,255,.18)",color:program===k?C.G:"#fff"}}>
                   {p.label}
@@ -1431,7 +1453,7 @@
 
           {tab==="📊 Overview"&&(
             <>
-              <Sec title={`${progLabel} — ${selYear} (pre n=${yr.nPre||"—"}, post n=${yr.nPost||"—"}${yr.matchBasis==="matched"?`, ${yr.nMatched} matched youth`:", unmatched groups"})`}>
+              <Sec title={isAllProgs ? `All Programs — ${selYear} (${Object.keys(perProgramYr).length} programs, pre n=${yr.nPre||"—"}, post n=${yr.nPost||"—"})` : `${progLabel} — ${selYear} (pre n=${yr.nPre||"—"}, post n=${yr.nPost||"—"}${yr.matchBasis==="matched"?`, ${yr.nMatched} matched youth`:", unmatched groups"})`}>
                 <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
                   <Card label="Avg Program Rating"    value={yr.avgRating?`${fmtR(yr.avgRating)}/10`:"—"} accent={C.G}/>
                   <Card label="Made New Friends"       value={yr.madeFriendPct!=null?`${yr.madeFriendPct}%`:"—"} accent={C.T}/>
@@ -1447,6 +1469,33 @@
                   : <DomainBarChart data={domainBarData} />
                 }
               </Sec>
+              {isAllProgs && Object.keys(yr.domainScores||{}).length>0 && (
+                <Sec title={`Measures Summary — All Programs · ${selYear}`}>
+                  <div style={{fontSize:12,color:"#666",marginBottom:8}}>Each measure averaged across the programs that ask about it (weighted by number of youth). Scores are on a 1–7 scale.</div>
+                  <div style={{overflowX:"auto"}}>
+                  <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+                    <thead><tr style={{background:C.G,color:"#fff"}}>
+                      {["Measure","Programs","Pre","Post","Change","% youth improved"].map(h=><th key={h} style={{padding:"7px 8px",textAlign:h==="Measure"||h==="Programs"?"left":"center"}}>{h}</th>)}
+                    </tr></thead>
+                    <tbody>
+                      {Object.entries(yr.domainScores).filter(([k])=>DOMAIN_META[k]).sort((a,b)=>DOMAIN_META[a[0]].label.localeCompare(DOMAIN_META[b[0]].label)).map(([k,d],i)=>{
+                        const progs = Object.entries(perProgramYr).filter(([,py])=>py.domainScores?.[k]&&(py.domainScores[k].pre!=null||py.domainScores[k].post!=null)).map(([pk])=>PROGRAMS[pk]?.label||pk);
+                        const g = pctGain(d.pre,d.post);
+                        return (
+                          <tr key={k} style={{background:i%2?"#fff":C.LIGHT,borderBottom:"1px solid #e4e4e4"}}>
+                            <td style={{padding:"6px 8px",fontWeight:700,color:DOMAIN_META[k].color}}>{DOMAIN_META[k].label}</td>
+                            <td style={{padding:"6px 8px",color:"#555"}}>{progs.join(", ")||"—"}</td>
+                            <td style={{padding:"6px 8px",textAlign:"center"}}>{fmtR(d.pre)??"—"}</td>
+                            <td style={{padding:"6px 8px",textAlign:"center"}}>{fmtR(d.post)??"—"}</td>
+                            <td style={{padding:"6px 8px",textAlign:"center",fontWeight:700,color:g==null?"#999":g>=0?C.G:C.RED}}>{g==null?"—":`${g>0?"+":""}${g}%`}</td>
+                            <td style={{padding:"6px 8px",textAlign:"center"}}>{d.pctImproved!=null?`${d.pctImproved}%`:"—"}</td>
+                          </tr>);
+                      })}
+                    </tbody>
+                  </table>
+                  </div>
+                </Sec>
+              )}
             </>
           )}
 
