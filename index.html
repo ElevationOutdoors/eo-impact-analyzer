@@ -1349,11 +1349,18 @@
           {tab==="🎯 Outcome Domains"&&(
             <Sec title={`Outcome Domains — ${progLabel} · ${selYear}`}>
               <div style={{background:"#f0f6ff",border:"1px solid #c5d8f5",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:12,color:"#3a5a8a",lineHeight:1.7}}>
-                <strong>How to read these results:</strong> <em>Pre</em> and <em>Post</em> scores are group averages on a 1–7 scale.
-                The <strong style={{color:C.G}}>+% change</strong> badge shows how much the average score improved from pre to post survey.
+                {yr.matchBasis==="matched" ? (<>
+                <strong>How to read these results:</strong> <em>Pre</em> and <em>Post</em> scores are averages on a 1–7 scale for the
+                {" "}{yr.nMatched} youth who completed both surveys (matched by birthdate and initials).
+                The <strong style={{color:C.G}}>+% change</strong> badge shows how much the average score changed from pre to post survey.
+                The <strong>👥 % improved</strong> badge shows what percentage of those youth had a higher score on the post survey than on their own pre survey.
+                </>) : (<>
+                <strong>How to read these results:</strong> <em>Pre</em> and <em>Post</em> scores are group averages on a 1–7 scale
+                (fewer than 5 youth could be matched across both surveys, so everyone who answered each survey is included).
+                The <strong style={{color:C.G}}>+% change</strong> badge shows how much the average score changed from pre to post survey.
                 The <strong>👥 % above pre avg</strong> badge shows what percentage of post-survey respondents scored higher than
-                the group's pre-survey average — giving a sense of how broadly the improvement was felt across participants,
-                not just in the overall average.
+                the group's pre-survey average. It can be high even when the average drops, if a few low scores pull the average down.
+                </>)}
               </div>
               {activeDomains.length===0&&<div style={{color:"#999",fontSize:13}}>No domain data available.</div>}
               {activeDomains.map(k=>{
@@ -1377,9 +1384,9 @@
                             {pg!=null?(pg>0?`+${pg}%`:pg===0?"0%":`${pg}%`):"—"}
                           </span>
                           {s.pctImproved!=null&&(
-                            <span title="% of post-survey respondents who scored above the pre-survey average for this domain"
+                            <span title={yr.matchBasis==="matched"?"% of matched youth whose own score went up from pre to post":"% of post-survey respondents who scored above the pre-survey average for this domain"}
                               style={{fontSize:12,color:"#555",background:"#eef4ee",border:`1px solid ${C.G}`,borderRadius:20,padding:"2px 10px",whiteSpace:"nowrap"}}>
-                              👥 {s.pctImproved}% above pre avg
+                              👥 {s.pctImproved}% {yr.matchBasis==="matched"?"improved":"above pre avg"}
                             </span>
                           )}
                         </div>
