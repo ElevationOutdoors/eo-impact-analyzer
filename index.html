@@ -107,6 +107,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.3/babel.min.js"></script>
 
   <script type="text/babel">
@@ -1067,6 +1068,82 @@
         : progData;
       const progLabel = isAllProgs ? "All Programs" : (PROGRAMS[program]?.label||"");
 
+      // ── EXPORT (results only: averages and percents, no names, birthdates or initials) ──
+      function exportRows(progLabelX, y) {
+        const rows = [];
+        const n = v => (v==null||v==="" ? "" : Number(v));
+        const basis = (y.matchBasis==="matched"?"Matched youth":y.matchBasis==="group"?"All pre vs all post":"Combined (weighted by youth)") + (y.postSource==="mid"?" (post = mid-way survey)":"");
+        const base = [progLabelX, String(y.year), n(y.nPre), n(y.nPost), (y.matchBasis||y.nMatched)?n(y.nMatched||0):"", basis];
+        Object.keys(y.domainScores||{}).forEach(k=>{
+          if (["relationships","accessibility","satisfaction","safety"].includes(k)) return;
+          const d = y.domainScores[k]||{}; if (d.pre==null && d.post==null) return;
+          rows.push([...base, DOMAIN_META[k]?.label||k, "Outcome score (1 to 7)", n(d.pre), n(d.mid), n(d.post), n(pctGain(d.pre,d.post)), n(d.pctImproved), ""]);
+        });
+        const two = (label, scale, pre, post) => { if (pre!=null||post!=null) rows.push([...base, label, scale, n(pre), "", n(post), n(pctGain(pre,post)), "", ""]); };
+        two("Relationships: peers", "Score (1 to 4)", y.preRelPeer, y.postRelPeer);
+        two("Relationships: adults", "Score (1 to 4)", y.preRelAdult, y.postRelAdult);
+        const one = (label, scale, v) => { if (v!=null) rows.push([...base, label, scale, "", "", "", "", "", n(v)]); };
+        one("Made a new friend", "% of youth", y.madeFriendPct);
+        one("Belonging", "Average (1 to 7)", y.avgBelonging);
+        one("Positive environment", "Average (1 to 7)", y.avgEnvironment);
+        one("No access without the program", "% of youth", y.accessNoPct);
+        one("Unsure about access without the program", "% of youth", y.accessUnsurePct);
+        one("New to the activity", "% of youth", y.newToProgramPct);
+        one("Overall program rating", "Average (out of 10)", y.avgRating);
+        one("Rated the program 8 or higher", "% of youth", y.highRatingPct);
+        one("Felt safe during the program", "% of youth", y.feltSafePct);
+        one("Felt safe with staff and volunteers", "% of youth", y.leaderSafePct);
+        one("Completed both surveys", "% of pre-survey youth", y.completionPct);
+        return rows;
+      }
+      function exportData(which) {
+        const HEAD = ["Program","Year","Youth (pre survey)","Youth (post survey)","Youth matched","Compared using","Measure","Type","Pre","Mid-way","Post","Change %","% of youth improved","Value"];
+        const keys = which==="all" ? Object.keys(allData) : [which];
+        const sheets = [];
+        keys.forEach(k=>{
+          const pd = allData[k]||[]; if (!pd.length) return;
+          const label = PROGRAMS[k]?.label||k; const rows = [];
+          pd.forEach(y=>rows.push(...exportRows(label, y)));
+          if (pd.length>1) rows.push(...exportRows(label, aggregateAllTime(pd)));
+          sheets.push([label, rows]);
+        });
+        if (which==="all" && keys.length>1) {
+          const rows = [];
+          [...allYears, "All Time"].forEach(yf=>{ const c = combinePrograms(allData, yf).combined; if (c && c.year) rows.push(...exportRows("All Programs", c)); });
+          sheets.unshift(["All Programs", rows]);
+        }
+        // Quotes from youth who gave permission to share them (one row per quote, from each year; not repeated in All Time)
+        const quoteRows = keys.flatMap(k=>(allData[k]||[]).flatMap(y=>(y.quotes||[]).map(q=>[PROGRAMS[k]?.label||k, String(y.year), q])));
+        const allRows = sheets.flatMap(([,r])=>r);
+        const stamp = new Date().toISOString().slice(0,10);
+        const nameBase = `EO-impact-results-${which==="all"?"all-programs":(PROGRAMS[which]?.label||which).replace(/\s+/g,"-")}-${stamp}${isDemo?"-DEMO":""}`;
+        if (window.XLSX) {
+          const wb = XLSX.utils.book_new();
+          const fit = ws => { ws["!cols"] = HEAD.map((h,i)=>({wch: i===6?34:i===7?22:Math.max(10,h.length+2)})); ws["!autofilter"] = {ref: XLSX.utils.encode_range({s:{r:0,c:0},e:{r:Math.max(1,ws["!ref"]?XLSX.utils.decode_range(ws["!ref"]).e.r:1),c:HEAD.length-1}})}; return ws; };
+          if (sheets.length>1) XLSX.utils.book_append_sheet(wb, fit(XLSX.utils.aoa_to_sheet([HEAD, ...allRows])), "All data");
+          sheets.forEach(([label, rows])=>XLSX.utils.book_append_sheet(wb, fit(XLSX.utils.aoa_to_sheet([HEAD, ...rows])), label.slice(0,31)));
+          if (quoteRows.length) { const qws = XLSX.utils.aoa_to_sheet([["Program","Year","Quote (youth gave permission to share)"], ...quoteRows]); qws["!cols"]=[{wch:18},{wch:8},{wch:120}]; XLSX.utils.book_append_sheet(wb, qws, "Quotes"); }
+          const notes = [["About this export"],[""],["Exported " + stamp + " from the Elevation Outdoors Impact Analyzer" + (isDemo?" (DEMO data, not real results)":"") + "."],
+            ["Contains averages and percents, plus quotes from youth who gave permission to share them. No names, birthdates or initials are included."],
+            ["Check each quote before using it publicly: remove any names or details that could identify a youth or someone else."],
+            ["Outcome scores run from 1 (most negative) to 7 (most positive). Change % = (post - pre) / pre."],
+            ["\"Compared using\": Matched youth = the same youth's pre and post answers; All pre vs all post = fewer than 5 youth could be matched."],
+            ["\"All Time\" rows combine every year, weighted by number of youth. All Programs rows combine programs the same way."],
+            ["Results based on fewer than 10 youth can swing a lot and should be used with care."],
+            ["A staff member should review these numbers before they are used in reports."]];
+          const nws = XLSX.utils.aoa_to_sheet(notes); nws["!cols"]=[{wch:110}];
+          XLSX.utils.book_append_sheet(wb, nws, "About this export");
+          XLSX.writeFile(wb, nameBase + ".xlsx");
+        } else {
+          // Fallback if the Excel library could not load: one CSV with everything
+          const esc = v => { const t = String(v??""); return /[",\n]/.test(t) ? '"' + t.replace(/"/g,'""') + '"' : t; };
+          const csv = [HEAD, ...allRows, ...quoteRows.map(([p,y,q])=>[p,y,"","","","","Quote (youth gave permission to share)","Quote","","","","","",q])].map(r=>r.map(esc).join(",")).join("\r\n");
+          const blob = new Blob(["﻿"+csv], {type:"text/csv;charset=utf-8"});
+          const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nameBase + ".csv";
+          document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        }
+      }
+
       function setResults(data, demo=false) {
         setAllData(data); setIsDemo(demo);
         const keys = Object.keys(data);
@@ -1451,7 +1528,11 @@
                 {isDemo&&<span style={{fontSize:11,background:"rgba(255,255,255,.2)",borderRadius:6,padding:"2px 8px",marginLeft:8}}>DEMO</span>}
                 <div style={{fontSize:12,opacity:.85,marginTop:2}}>Elevation Outdoors · Program-specific outcome mapping</div>
               </div>
-              <button onClick={()=>setScreen("home")} style={{fontSize:12,background:"rgba(255,255,255,.2)",border:"none",color:"#fff",borderRadius:8,padding:"5px 12px",cursor:"pointer"}}>⟵ Home</button>
+              <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                {!isAllProgs&&<button onClick={()=>exportData(program)} title="Download this program's results (every year) as an Excel file" style={{fontSize:12,background:"#fff",border:"none",color:C.G,fontWeight:700,borderRadius:8,padding:"5px 12px",cursor:"pointer"}}>⬇ Export {PROGRAMS[program]?.label||"program"}</button>}
+                <button onClick={()=>exportData("all")} title="Download results for every program and year as one Excel file (a tab per program)" style={{fontSize:12,background:"#fff",border:"none",color:C.G,fontWeight:700,borderRadius:8,padding:"5px 12px",cursor:"pointer"}}>⬇ Export all programs</button>
+                <button onClick={()=>setScreen("home")} style={{fontSize:12,background:"rgba(255,255,255,.2)",border:"none",color:"#fff",borderRadius:8,padding:"5px 12px",cursor:"pointer"}}>⟵ Home</button>
+              </div>
             </div>
             <div style={{display:"flex",gap:6,marginTop:12,flexWrap:"wrap",alignItems:"center"}}>
               <span style={{fontSize:12,opacity:.85}}>Program:</span>
